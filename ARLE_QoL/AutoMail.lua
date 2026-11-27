@@ -660,21 +660,44 @@ function F:Stop(why)
   run = nil
   Log("run ended: %s (%d mail(s))", why, #sent)
   if #sent > 0 then
-    local per, order = {}, {}
+    -- Per recipient: its items with totals (in the order they went), its
+    -- mails and stacks; postage over all.
+    local per, order, postage, mails = {}, {}, 0, 0
     for _, s in ipairs(sent) do
-      if not per[s.to] then
-        per[s.to] = 0
+      local p = per[s.to]
+      if not p then
+        p = { stacks = 0, mails = 0, totals = {}, items = {} }
+        per[s.to] = p
         order[#order + 1] = s.to
       end
-      per[s.to] = per[s.to] + s.stacks
+      p.stacks = p.stacks + s.stacks
+      p.mails = p.mails + 1
+      mails = mails + 1
+      postage = postage + (s.price or 0)
+      for _, item in ipairs(s.items or {}) do
+        if not p.totals[item.itemID] then
+          p.items[#p.items + 1] = item.itemID
+          p.totals[item.itemID] = 0
+        end
+        p.totals[item.itemID] = p.totals[item.itemID] + item.count
+      end
     end
     local parts = {}
     for _, to in ipairs(order) do
-      parts[#parts + 1] = to .. " (" .. Lib.Plural(per[to], "stack") .. ")"
+      parts[#parts + 1] = to .. " (" .. Lib.Plural(per[to].stacks, "stack") .. ")"
     end
     self.sentHere = "Sent to " .. table.concat(parts, ", ")
     if Get("chat") then
-      self:Print(self.sentHere .. ".")
+      self:Print(string.format("sent %s (%s postage):", Lib.Plural(mails, "mail"), Lib.FormatMoney(postage)))
+      for _, to in ipairs(order) do
+        local p = per[to]
+        local items = {}
+        for _, id in ipairs(p.items) do
+          items[#items + 1] = p.totals[id] .. "x " .. Items.Link(id)
+        end
+        local c = KnownCharacters()[to:lower()]
+        print("   -> " .. (c and Lib.ColorName(c) or to) .. ": " .. table.concat(items, ", "))
+      end
     end
   end
   BuildPlan()
@@ -747,7 +770,7 @@ function F:Next()
   end
   local subject = one and (Items.Name(first) .. " x" .. total) or ("Items (" .. #batch .. " stacks)")
   subject = subject:sub(1, SUBJECT_MAX)
-  run.pending = { to = entry.to, stacks = #batch, subject = subject }
+  run.pending = { to = entry.to, stacks = #batch, subject = subject, items = batch, price = price }
   Log("sending \"%s\" to %s (%d stack(s), %s postage)", subject, entry.to, #batch, Lib.FormatMoney(price))
   local gen = runGen
   local ok = pcall(SendMail, entry.to, subject, "")
@@ -809,7 +832,12 @@ function F:OnSendFailed(why)
   run.pending = nil
   ClearAttachments()
   Log("failed to %s: %s", p.to, tostring(why))
-  self:Print("couldn't mail " .. p.to .. ": " .. tostring(why))
+  local items = {}
+  for _, item in ipairs(p.items or {}) do
+    items[#items + 1] = item.count .. "x " .. Items.Link(item.itemID)
+  end
+  self:Print("couldn't mail " .. p.to .. ": " .. tostring(why) .. " (kept " .. table.concat(items, ", ")
+    .. "; the rest for " .. p.to .. " stays too).")
   run.queue[run.i].stacks = {}
   run.i = run.i + 1
   runGen = runGen + 1
