@@ -622,6 +622,22 @@ local function MakeMailButton()
       ButtonTooltip(btn)
     end
   end)
+  -- MAIL_CLOSED doesn't always reach us (seen 2026-11-27: the button stayed up
+  -- after the mailbox closed), so while the button shows it also follows the
+  -- mail window itself, 5 times a second.
+  local since = 0
+  F:Script(mailButton, "OnUpdate", function(_, elapsed)
+    since = since + (elapsed or 0)
+    if since < 0.2 then
+      return
+    end
+    since = 0
+    local frame = _G.MailFrame
+    if mailOpen and frame and not frame:IsVisible() and GetTime() - (F.openedAt or 0) > 1 then
+      F:Debug("the mail window is gone without MAIL_CLOSED: closing")
+      F:OnMailClosed()
+    end
+  end)
   F:Script(mailButton, "OnEnter", ButtonTooltip)
   F:Script(mailButton, "OnLeave", function()
     GameTooltip:Hide()
@@ -900,6 +916,8 @@ function F:OnMailShow()
   mailOpen = true
   closedCard = false
   self.sentHere = nil
+  self.openedAt = GetTime() -- the button's watch gives the window a second to show
+  self:Debug("mailbox opened")
   BuildPlan()
   Paint()
   self:After(0.1, Paint) -- once the game has shown the mail window
@@ -915,9 +933,17 @@ function F:OnMailShow()
 end
 
 function F:OnMailClosed()
+  self:Debug("mailbox closed")
   mailOpen = false
   self:Stop("the mailbox closed")
   Paint()
+  -- (Paint hides them while closed; said again so nothing can leave them up)
+  if mailButton then
+    mailButton:Hide()
+  end
+  if preview then
+    preview:Hide()
+  end
 end
 
 function F:OnBags()
