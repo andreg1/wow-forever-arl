@@ -349,7 +349,7 @@ local function BuildPlan()
     return plan
   end
   local byName = {}
-  for bag = 0, (NUM_BAG_SLOTS or 4) do
+  for bag = 0, Items.LastBag() do -- the reagent bag too
     for slot = 1, Lib.Call(C_Container.GetContainerNumSlots, bag) or 0 do
       local info = SlotInfo(bag, slot)
       local itemID = info and Lib.Plain(info.itemID)

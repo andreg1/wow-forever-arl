@@ -66,12 +66,24 @@ function I.Link(itemID)
   return link or ("[" .. I.Name(itemID) .. "]")
 end
 
--- Bag and slot of the first stack of an item in the bags, or nil.
+-- The last carried bag's ID: the reagent bag (5) when the client has one,
+-- else the last normal bag (4). Scanning it without one equipped is harmless:
+-- it has 0 slots. Not for free-space counts: the reagent bag only takes reagents.
+function I.LastBag()
+  local last = tonumber(_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS)
+  if last then
+    return last
+  end
+  local reagent = Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag
+  return tonumber(reagent) or (NUM_BAG_SLOTS or 4)
+end
+
+-- Bag and slot of the first stack of an item in the bags (reagent bag too), or nil.
 function I.FindInBags(itemID)
   if not (C_Container and C_Container.GetContainerNumSlots) then
     return nil
   end
-  for bag = 0, (NUM_BAG_SLOTS or 4) do
+  for bag = 0, I.LastBag() do
     for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
       if C_Container.GetContainerItemID(bag, slot) == itemID then
         return bag, slot
