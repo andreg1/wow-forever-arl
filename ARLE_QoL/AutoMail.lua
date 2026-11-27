@@ -413,7 +413,7 @@ end
 -- it). As EllesmereUI's mail alts panel does, none of our frames under it
 -- carries an OnShow, OnHide or OnSizeChanged script, so no code of ours runs
 -- inside Blizzard's Show or Hide of the mail window. Placed against the mail
--- window's bottom right corner (EllesmereUI's alts panel takes the top right).
+-- window's top right corner (bottom right while EllesmereUI's alts list is on).
 -- It lists what goes to whom (a recipient line, then its items with totals),
 -- Send / Stop and Settings; an item dropped on it becomes a rule for the
 -- character picked in "Send to".
@@ -518,7 +518,14 @@ local function Paint()
     card:SetParent(frame)
   end
   card:ClearAllPoints()
-  card:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", WINDOW_GAP, 0)
+  -- Top right (the user's choice 2026-11-27), unless EllesmereUI's mail alts
+  -- list is on: it takes the top right on the Send Mail tab, so we go below.
+  local euiAlts = type(_G.EllesmereUIDB) == "table" and _G.EllesmereUIDB.mailAltList == true
+  if euiAlts then
+    card:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", WINDOW_GAP, 0)
+  else
+    card:SetPoint("TOPLEFT", frame, "TOPRIGHT", WINDOW_GAP, 0)
+  end
 
   -- The lines: each recipient, then its items, up to MAX_LINES.
   local n, left = 0, 0
