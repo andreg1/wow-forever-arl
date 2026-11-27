@@ -20,14 +20,16 @@
 -- rule's row changes its character from a menu, or removes it. Name and
 -- wildcard rules ("* Cloth") are still typed with /arl mail add.
 --
--- Sending: on MAIL_SHOW (auto, Shift skips) or the card's Send button, the
+-- Sending: on MAIL_SHOW (auto, Shift skips) or the window's Send button, the
 -- bags are scanned; per recipient, up to ATTACHMENTS_MAX_SEND stacks go into
 -- one mail (PickupContainerItem + ClickSendMailItemButton, SendMail), and the
 -- next mail only after MAIL_SEND_SUCCESS. MAIL_FAILED, a mail error or a
 -- timeout stops that recipient and clears what we attached. Never mailed:
 -- soulbound items, items Item Lock protects (its padlocks and gear sets),
 -- items the cursor holds. If the Send Mail tab already holds attachments the
--- player put there, nothing is touched. Nothing protected is called.
+-- player put there, nothing is touched. Nothing protected is called, and the
+-- mail tabs are never switched (clicking a tab runs Blizzard code that its
+-- send path reads later; EllesmereUI's mail alts note avoids it too).
 local ADDON = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
@@ -45,7 +47,7 @@ local ALT_DAYS = 120       -- a character's name is forgotten after this many da
 local SUBJECT_MAX = 60
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local SETTINGS_KEY = "mailSettings" -- self.shared key (in SHARED_ONLY)
-local DEFAULTS = { rules = {}, auto = true, card = false, chat = true }
+local DEFAULTS = { rules = {}, auto = true, chat = true }
 
 -- The account-wide settings table.
 local function Store(def)
@@ -85,7 +87,7 @@ local F = {
   command = "mail",
   commandHelp = "mails chosen items to chosen characters at a mailbox",
   description = "Sends the items you pick to the characters you pick as soon as you open a mailbox "
-    .. "(hold Shift to skip), or with the card's Send button. Soulbound and locked items stay. "
+    .. "(hold Shift to skip), or with Send in the window beside the mailbox. Soulbound and locked items stay. "
     .. "The same on all your characters; nothing is mailed to the one you're on.",
   pages = {
     { key = "rules", label = "What goes where",
@@ -96,8 +98,6 @@ local F = {
   options = {
     { type = "info", text = function(def) return def:GetStatus() end, page = "send" },
     Account({ key = "auto", type = "boolean", label = "Send as soon as I open a mailbox", page = "send" }),
-    Account({ key = "card", type = "boolean", label = "Also show a movable card with what goes where",
-      page = "send" }),
     Account({ key = "chat", type = "boolean", label = "Say in chat what was sent", page = "send" }),
     { type = "info", text = "These settings are the same on all your characters.", page = "send" },
   },
@@ -107,7 +107,6 @@ local mailOpen = false
 local plan = {}         -- { { to = "First Surname", stacks = { { bag, slot, itemID, count } } } }
 local run = nil         -- { queue = plan, i = recipient index, pending = { to, slots, at }, sent = {} }
 local runGen = 0        -- bumped to drop the timers of a finished or stopped run
-local closedCard = false
 local card
 local lastRun = {}      -- lines for /arl report
 local MAIL_ERRORS = {}
@@ -407,22 +406,24 @@ local function Summary(entry, limit)
 end
 
 -------------------------------------------------------------------------------
--- The card
+-- The window beside the mailbox
 -------------------------------------------------------------------------------
+-- A Kit.Card made a child of MailFrame, so it shows and hides with the mail
+-- window in the same frame (MailFrame isn't protected; nothing is written onto
+-- it). As EllesmereUI's mail alts panel does, none of our frames under it
+-- carries an OnShow, OnHide or OnSizeChanged script, so no code of ours runs
+-- inside Blizzard's Show or Hide of the mail window. Placed against the mail
+-- window's bottom right corner (EllesmereUI's alts panel takes the top right).
+-- It lists what goes to whom (a recipient line, then its items with totals),
+-- Send / Stop and Settings; an item dropped on it becomes a rule for the
+-- character picked in "Send to".
 
--- The button on the mailbox: always there while the mailbox is open, so the
--- feature can be found. Our own frame under UIParent, placed against the
--- mail window's top right corner (MailFrame isn't protected; nothing is
--- written onto it).
-local mailButton
+local WINDOW_W = 250
+local LINE_H = 18
+local MAX_LINES = 12
+local WINDOW_GAP = 4
 
--- The preview left of the button: each recipient's first name, then its
--- items as icons with the total count (hover: item, count, to whom). It
--- shrinks as mails go out (a run takes stacks out of the plan).
-local PREVIEW_ICON = 22
-local PREVIEW_MAX_ICONS = 8
-local preview
-local previewIcons, previewLabels = {}, {}
+local lines = {}
 
 local function Totals(entry)
   local totals, order = {}, {}
@@ -436,272 +437,186 @@ local function Totals(entry)
   return order, totals
 end
 
-local function PreviewIcon(i)
-  local b = previewIcons[i]
-  if b then
-    return b
+local function Line(i)
+  local line = lines[i]
+  if line then
+    return line
   end
-  b = Kit.Icon(preview, PREVIEW_ICON)
-  b.count = Kit.Text(b, "NumberFontNormalSmall", "OVERLAY")
-  b.count:SetPoint("BOTTOMRIGHT", -1, 1)
-  F:Script(b, "OnEnter", function(btn)
-    if not btn.itemID then
-      return
+  line = CreateFrame("Button", nil, card.body)
+  line:SetHeight(LINE_H)
+  line.icon = line:CreateTexture(nil, "ARTWORK")
+  line.icon:SetSize(LINE_H - 2, LINE_H - 2)
+  line.icon:SetPoint("LEFT", 10, 0)
+  line.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  line.count = Kit.Text(line, "GameFontHighlightSmall")
+  line.count:SetPoint("RIGHT", -2, 0)
+  line.text = Kit.Text(line, "GameFontHighlightSmall")
+  line.text:SetJustifyH("LEFT")
+  line.text:SetWordWrap(false)
+  line.text:SetPoint("RIGHT", line.count, "LEFT", -6, 0)
+  F:Script(line, "OnEnter", function(btn)
+    if btn.itemID then
+      GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+      GameTooltip:SetItemByID(btn.itemID)
+      GameTooltip:AddLine(btn.total .. "x to " .. btn.to, 0.4, 0.8, 1)
+      GameTooltip:Show()
     end
-    GameTooltip:SetOwner(btn, "ANCHOR_TOP")
-    GameTooltip:SetItemByID(btn.itemID)
-    GameTooltip:AddLine(btn.total .. "x to " .. btn.to, 0.4, 0.8, 1)
-    GameTooltip:Show()
   end)
-  F:Script(b, "OnLeave", function()
+  F:Script(line, "OnLeave", function()
     GameTooltip:Hide()
   end)
-  previewIcons[i] = b
-  return b
+  lines[i] = line
+  return line
 end
 
-local function PreviewLabel(i)
-  local fs = previewLabels[i]
-  if not fs then
-    fs = Kit.Text(preview, "GameFontNormalSmall")
-    previewLabels[i] = fs
+-- A recipient line (name, stack count) or an item line (icon, name, total).
+local function SetLine(i, kind, a, b, c)
+  local line = Line(i)
+  line:ClearAllPoints()
+  line:SetPoint("TOPLEFT", 0, -(i - 1) * LINE_H)
+  line:SetPoint("RIGHT", card.body, "RIGHT")
+  line.text:ClearAllPoints()
+  line.text:SetPoint("RIGHT", line.count, "LEFT", -6, 0)
+  if kind == "to" then
+    local c2 = KnownCharacters()[a:lower()]
+    line.icon:Hide()
+    line.text:SetPoint("LEFT", 0, 0)
+    line.text:SetText(c2 and Lib.ColorName(c2) or ("|cffffd100" .. a .. "|r"))
+    line.count:SetText("|cff888888" .. Lib.Plural(b, "stack") .. "|r")
+    line.itemID = nil
+  elseif kind == "item" then
+    line.icon:Show()
+    line.icon:SetTexture(Items.GetIcon(a) or QUESTION_ICON)
+    line.text:SetPoint("LEFT", line.icon, "RIGHT", 4, 0)
+    line.text:SetText(Items.Link(a))
+    line.count:SetText(b > 1 and ("x" .. b) or "")
+    line.itemID, line.total, line.to = a, b, c
+  else -- "more"
+    line.icon:Hide()
+    line.text:SetPoint("LEFT", 10, 0)
+    line.text:SetText("|cff888888+" .. a .. " more|r")
+    line.count:SetText("")
+    line.itemID = nil
   end
-  return fs
-end
-
-local function PaintPreview()
-  if not preview then
-    preview = CreateFrame("Frame", nil, UIParent)
-    preview:SetHeight(PREVIEW_ICON)
-  end
-  if not (mailButton and mailButton:IsShown()) or #plan == 0 then
-    preview:Hide()
-    return
-  end
-  local x, icons, labels, left = 0, 0, 0, 0
-  for _, entry in ipairs(plan) do
-    local order, totals = Totals(entry)
-    if #order > 0 then
-      if icons >= PREVIEW_MAX_ICONS then
-        left = left + #order
-      else
-        labels = labels + 1
-        local fs = PreviewLabel(labels)
-        fs:ClearAllPoints()
-        fs:SetPoint("LEFT", preview, "LEFT", x, 0)
-        fs:SetText((entry.to:match("^(%S+)") or entry.to) .. ":")
-        fs:Show()
-        x = x + (fs:GetStringWidth() or 40) + 4
-        for _, id in ipairs(order) do
-          if icons >= PREVIEW_MAX_ICONS then
-            left = left + 1
-          else
-            icons = icons + 1
-            local b = PreviewIcon(icons)
-            b:ClearAllPoints()
-            b:SetPoint("LEFT", preview, "LEFT", x, 0)
-            b.icon:SetTexture(Items.GetIcon(id) or QUESTION_ICON)
-            b.count:SetText(totals[id] > 1 and totals[id] or "")
-            b.itemID, b.total, b.to = id, totals[id], entry.to
-            b:Show()
-            x = x + PREVIEW_ICON + 2
-          end
-        end
-        x = x + 6
-      end
-    end
-  end
-  for i = icons + 1, #previewIcons do
-    previewIcons[i]:Hide()
-  end
-  -- The last label slot past the names says how many more items wait.
-  for i = labels + 1, #previewLabels do
-    previewLabels[i]:Hide()
-  end
-  if left > 0 then
-    local fs = PreviewLabel(labels + 1)
-    fs:ClearAllPoints()
-    fs:SetPoint("LEFT", preview, "LEFT", x, 0)
-    fs:SetText("+" .. left .. " more")
-    fs:Show()
-    x = x + (fs:GetStringWidth() or 40) + 4
-  end
-  preview:SetWidth(math.max(1, x))
-  preview:ClearAllPoints()
-  preview:SetPoint("RIGHT", mailButton, "LEFT", -6, 0)
-  preview:SetFrameStrata(mailButton:GetFrameStrata())
-  preview:SetFrameLevel(mailButton:GetFrameLevel())
-  preview:Show()
-end
-
-local function PaintButton()
-  if not mailButton then
-    return
-  end
-  local frame = _G.MailFrame
-  -- (not frame:IsShown(): MAIL_SHOW can reach us before the game shows it)
-  if not (mailOpen and F._active and frame) then
-    mailButton:Hide()
-    PaintPreview()
-    return
-  end
-  local stacks = PlanCounts(plan)
-  local text
-  if run then
-    text = "Stop mailing"
-  elseif stacks > 0 then
-    text = "Auto Mail: send " .. Lib.Plural(stacks, "stack")
-  elseif #(Get("rules") or {}) == 0 then
-    text = "Auto Mail: set up"
-  else
-    text = "Auto Mail: nothing to send"
-  end
-  mailButton:SetText(text)
-  mailButton:SetWidth(math.max(120, (mailButton:GetFontString():GetStringWidth() or 100) + 24))
-  mailButton:ClearAllPoints()
-  mailButton:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, 2)
-  mailButton:SetFrameStrata(frame:GetFrameStrata())
-  mailButton:SetFrameLevel(frame:GetFrameLevel() + 10)
-  mailButton:Show()
-  PaintPreview()
-end
-
-local function ButtonTooltip(owner)
-  GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
-  GameTooltip:AddLine("Auto Mail")
-  if #(Get("rules") or {}) == 0 then
-    GameTooltip:AddLine("No rules yet. Click to pick which items go to which character.", 1, 1, 1, true)
-  elseif #plan == 0 then
-    GameTooltip:AddLine("Nothing in your bags matches your rules (or it's all for this character).", 1, 1, 1, true)
-  else
-    for _, entry in ipairs(plan) do
-      GameTooltip:AddDoubleLine(entry.to, Summary(entry, 3), 1, 0.82, 0, 1, 1, 1)
-    end
-    GameTooltip:AddLine("Click to send.", 0.6, 0.6, 0.6)
-  end
-  local target = Store(F).target
-  if target and target ~= "" then
-    GameTooltip:AddLine("Drop an item here to send it to " .. target .. " from now on.", 0.6, 0.6, 0.6, true)
-  end
-  GameTooltip:AddLine("Right-click: settings", 0.6, 0.6, 0.6)
-  GameTooltip:Show()
-end
-
-local function MakeMailButton()
-  if mailButton then
-    return
-  end
-  mailButton = Kit.Button(UIParent, "Auto Mail", 140)
-  mailButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  mailButton:Hide()
-  F:Script(mailButton, "OnClick", function(btn, button)
-    if GetCursorInfo() == "item" then
-      if not Store(F).target or Store(F).target == "" then
-        ClearCursor()
-        ARLE:Open(F.id, "rules")
-        F:Print("pick a character in \"Send to\" first, then drop the item on the slot.")
-        return
-      end
-      F:DropItem()
-    elseif button == "RightButton" then
-      ARLE:Open(F.id, "rules")
-    elseif run then
-      F:Stop("stopped")
-    elseif PlanCounts(plan) > 0 then
-      F:Start("mailbox button")
-    else
-      ARLE:Open(F.id, "rules")
-    end
-    if btn:IsMouseOver() then
-      ButtonTooltip(btn)
-    end
-  end)
-  F:Script(mailButton, "OnReceiveDrag", function(btn)
-    if GetCursorInfo() == "item" and Store(F).target and Store(F).target ~= "" then
-      F:DropItem()
-      ButtonTooltip(btn)
-    end
-  end)
-  -- MAIL_CLOSED doesn't always reach us (seen 2026-11-27: the button stayed up
-  -- after the mailbox closed), so while the button shows it also follows the
-  -- mail window itself, 5 times a second.
-  local since = 0
-  F:Script(mailButton, "OnUpdate", function(_, elapsed)
-    since = since + (elapsed or 0)
-    if since < 0.2 then
-      return
-    end
-    since = 0
-    local frame = _G.MailFrame
-    if mailOpen and frame and not frame:IsVisible() and GetTime() - (F.openedAt or 0) > 1 then
-      F:Debug("the mail window is gone without MAIL_CLOSED: closing")
-      F:OnMailClosed()
-    end
-  end)
-  F:Script(mailButton, "OnEnter", ButtonTooltip)
-  F:Script(mailButton, "OnLeave", function()
-    GameTooltip:Hide()
-  end)
+  line:Show()
 end
 
 local function Paint()
-  PaintButton()
   if not card then
     return
   end
-  if not (mailOpen and Get("card") and not closedCard) then
+  if not F._active then
     card:Hide()
     return
   end
-  local stacks, people = PlanCounts(plan)
-  if run then
-    local entry = run.queue[run.i]
-    card:SetLines("Mailing...", entry and ("To " .. entry.to .. ": " .. Summary(entry, 3)) or nil,
-      string.format("%d mail%s sent", #run.sent, #run.sent == 1 and "" or "s"))
-    card.send:SetText("Stop")
-  elseif stacks == 0 then
-    if #lastRun == 0 or not F.sentHere then
-      card:Hide()
-      return
-    end
-    card:SetLines("Auto Mail: all sent", F.sentHere, nil)
-    card.send:SetText("Send")
-  else
-    local lines = {}
-    for i, entry in ipairs(plan) do
-      if i > 3 then
-        lines[#lines + 1] = "+" .. (#plan - 3) .. " more"
-        break
-      end
-      lines[#lines + 1] = entry.to .. ": " .. Summary(entry, 2)
-    end
-    card:SetLines(string.format("%s for %s", Lib.Plural(stacks, "stack"), Lib.Plural(people, "character")),
-      table.concat(lines, "\n"), Get("auto") and "Hold Shift at the mailbox to skip sending" or nil)
-    card.send:SetText("Send")
+  local frame = _G.MailFrame
+  if not frame then
+    card:Hide() -- never loose on the screen: it only lives beside the mail window
+    return
   end
-  local first = plan[1] and plan[1].stacks[1]
-  card.icon:SetTexture(first and Items.GetIcon(first.itemID) or "Interface\\Icons\\INV_Letter_15")
-  card.place()
+  if card:GetParent() ~= frame then
+    card:SetParent(frame)
+  end
+  card:ClearAllPoints()
+  card:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", WINDOW_GAP, 0)
+
+  -- The lines: each recipient, then its items, up to MAX_LINES.
+  local n, left = 0, 0
+  for _, entry in ipairs(plan) do
+    local order, totals = Totals(entry)
+    if #order > 0 then
+      if n + 2 > MAX_LINES then
+        left = left + #order
+      else
+        n = n + 1
+        SetLine(n, "to", entry.to, #entry.stacks)
+        for _, id in ipairs(order) do
+          if n + 1 > MAX_LINES then
+            left = left + 1
+          else
+            n = n + 1
+            SetLine(n, "item", id, totals[id], entry.to)
+          end
+        end
+      end
+    end
+  end
+  if left > 0 then
+    n = math.min(n + 1, MAX_LINES + 1)
+    SetLine(n, "more", left)
+  end
+  for i = n + 1, #lines do
+    lines[i]:Hide()
+  end
+  card.body:SetHeight(math.max(1, n * LINE_H))
+  card.extra = n > 0 and (n * LINE_H + 6) or 0
+
+  local stacks, people = PlanCounts(plan)
+  local target = Store(F).target
+  local drop = target and target ~= "" and ("Drop an item here to send it to " .. target .. ".") or nil
+  if run then
+    card:SetLines("Auto Mail", string.format("Mailing... %d sent", #run.sent), nil)
+    card.send:SetText("Stop")
+    card.send:Enable()
+  elseif stacks > 0 then
+    card:SetLines("Auto Mail", string.format("%s for %s", Lib.Plural(stacks, "stack"),
+      Lib.Plural(people, "character")), Get("auto") and "Hold Shift when opening the mailbox to skip." or nil)
+    card.send:SetText("Send")
+    card.send:Enable()
+  elseif #(Get("rules") or {}) == 0 then
+    card:SetLines("Auto Mail", "No rules yet.", drop or "Open Settings to pick what goes to whom.")
+    card.send:SetText("Send")
+    card.send:Disable()
+  else
+    card:SetLines("Auto Mail", F.sentHere or "Nothing in your bags to send.", drop)
+    card.send:SetText("Send")
+    card.send:Disable()
+  end
   card:Show()
+end
+
+-- An item put on the window becomes a rule for the "Send to" character.
+local function TakeDrop()
+  if GetCursorInfo() ~= "item" then
+    return
+  end
+  local target = Store(F).target
+  if not target or target == "" then
+    ClearCursor()
+    F:Print("pick a character in \"Send to\" first.")
+    ARLE:Open(F.id, "rules")
+    return
+  end
+  F:DropItem()
 end
 
 local function MakeCard()
   if card then
     return
   end
-  card = Kit.Card(F, { icon = true, move = { y = 120 } })
-  card:AddButton("Close", 48, function()
-    closedCard = true
-    Paint()
-  end)
-  card.send = card:AddButton("Send", 48, function()
+  card = Kit.Card(F, { width = WINDOW_W })
+  card:Hide()
+  card.body = CreateFrame("Frame", nil, card)
+  card.body:SetPoint("TOPLEFT", card.sub, "BOTTOMLEFT", 0, -6)
+  card.body:SetPoint("RIGHT", card, "RIGHT", -Kit.CARD.pad, 0)
+  card.body:SetHeight(1)
+  -- (the note goes under the item lines)
+  card.note:ClearAllPoints()
+  card.note:SetPoint("TOPLEFT", card.body, "BOTTOMLEFT", 0, -4)
+  card.note:SetPoint("RIGHT", -Kit.CARD.pad, 0)
+  card.send = card:AddButton("Send", 56, function()
     if run then
       F:Stop("stopped")
     else
       F:Start("button")
     end
   end)
-  card:Hide()
+  card:AddButton("Settings", 64, function()
+    ARLE:Open(F.id, "rules")
+  end)
+  card:EnableMouse(true)
+  F:Script(card, "OnReceiveDrag", TakeDrop)
+  F:Script(card, "OnMouseUp", TakeDrop)
 end
 
 -------------------------------------------------------------------------------
@@ -722,13 +637,6 @@ local function ClearAttachments()
     if Lib.Call(HasSendMailItem, i) then
       Lib.Call(ClickSendMailItemButton, i, true)
     end
-  end
-end
-
-local function ShowSendTab()
-  local frame = _G.SendMailFrame
-  if frame and not frame:IsVisible() and _G.MailFrameTab2 then
-    _G.MailFrameTab2:Click()
   end
 end
 
@@ -801,7 +709,6 @@ function F:Next()
     self:Stop("attachments already there")
     return
   end
-  ShowSendTab()
   ClearCursor()
   for i, s in ipairs(batch) do
     Lib.Call(C_Container.PickupContainerItem, s.bag, s.slot)
@@ -854,7 +761,6 @@ function F:Start(via)
   if run or not mailOpen then
     return
   end
-  closedCard = false
   BuildPlan()
   if PlanCounts(plan) == 0 then
     self:Debug("%s: nothing to send", via)
@@ -914,9 +820,7 @@ end
 
 function F:OnMailShow()
   mailOpen = true
-  closedCard = false
   self.sentHere = nil
-  self.openedAt = GetTime() -- the button's watch gives the window a second to show
   self:Debug("mailbox opened")
   BuildPlan()
   Paint()
@@ -937,13 +841,6 @@ function F:OnMailClosed()
   mailOpen = false
   self:Stop("the mailbox closed")
   Paint()
-  -- (Paint hides them while closed; said again so nothing can leave them up)
-  if mailButton then
-    mailButton:Hide()
-  end
-  if preview then
-    preview:Hide()
-  end
 end
 
 function F:OnBags()
@@ -961,7 +858,7 @@ end
 
 function F:OnEnable()
   mailOpen = _G.MailFrame and _G.MailFrame:IsShown() or false
-  run, closedCard, plan = nil, false, {}
+  run, plan = nil, {}
   runGen = runGen + 1
   MAIL_ERRORS = {}
   for key, text in pairs(_G) do
@@ -977,7 +874,6 @@ function F:OnEnable()
   NoteMe()
   self:MoveOldRules()
   MakeCard()
-  MakeMailButton()
   self:On("MAIL_SHOW", self.OnMailShow)
   self:On("MAIL_CLOSED", self.OnMailClosed)
   self:On("MAIL_SEND_SUCCESS", self.OnSendSuccess)
@@ -1033,12 +929,6 @@ function F:OnDisable()
   mailOpen = false
   if card then
     card:Hide()
-  end
-  if mailButton then
-    mailButton:Hide()
-  end
-  if preview then
-    preview:Hide()
   end
 end
 
