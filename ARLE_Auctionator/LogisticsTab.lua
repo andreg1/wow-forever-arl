@@ -682,6 +682,9 @@ local function RealRefresh()
   frame.doneCB:SetChecked(db.hideDone ~= false)
   frame.doneCB:SetShown(view == "writs")
   frame.doneText:SetShown(view == "writs")
+  frame.receiptCB:SetChecked(db.receipts ~= false)
+  frame.receiptCB:SetShown(view == "writs")
+  frame.receiptText:SetShown(view == "writs")
   frame.unlistedCB:SetChecked(db.showUnlisted == true)
   if not frame.budget:HasFocus() then
     local gold = tonumber(db[BudgetKey()]) or 0
@@ -967,7 +970,13 @@ local function Create(parent)
   local cb3, t3 = Check(f, "hideDone", "Hide done today", "Writ quests are daily: hide the ones you did today.", 0)
   cb3:ClearAllPoints()
   cb3:SetPoint("LEFT", cb4, "RIGHT", 100, 0)
+  local cb5, t5 = Check(f, "receipts", "Use receipts", "Forged Delivery Receipts: 15 Merchant's Favor and an empty "
+    .. "crate for 50 reputation (Friendly to Revered). Off: the list and the plan leave them out, so your Favor "
+    .. "isn't spent on reputation.", 0)
+  cb5:ClearAllPoints()
+  cb5:SetPoint("LEFT", t3, "RIGHT", 16, 0)
   f.bagsCB, f.anyCB, f.doneCB, f.doneText, f.unlistedCB = cb1, cb2, cb3, t3, cb4
+  f.receiptCB, f.receiptText = cb5, t5
 
   -- the budget: how much to spend in one go, per view (gold; empty = no limit)
   local gold = Kit.Text(f, "GameFontHighlightSmall")
