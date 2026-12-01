@@ -6,8 +6,17 @@
 -- an item from the bags onto the slot, type a name / ID / link, or pick from
 -- "Suggest": known spells with a cooldown of 2 minutes or more, plus the
 -- known profession cooldowns in PRESETS) or with /arl ready add. The list is
--- per character (Settings' "Copy to all characters" spreads it); an entry this
--- character doesn't know is listed as such and never warns.
+-- account-wide (shared.readyWarnings.list, in SHARED_ONLY; 0.24.0's
+-- per-character db.list is merged in once).
+--
+-- Across characters: each character writes the cooldowns of the entries it
+-- knows to shared.readyWarnings.chars[<First Surname>] = { class, at, cds =
+-- { [kind:id] = { ends = server time (0 = ready) } or { pending = true } } }
+-- (forgotten after FORGET_DAYS unseen). Every other character reads them, so
+-- "Transmute: Arcanite is ready on <alt>" comes up wherever you're logged in
+-- (option others). SavedVariables are written on logout, which is the only
+-- way to switch characters, and the ends are absolute, so no messages are
+-- needed.
 --
 -- Cooldowns come from Blizzard's API only (C_Spell.GetSpellCooldown /
 -- GetSpellCooldown, C_Container.GetItemCooldown), read on cooldown events and
@@ -35,6 +44,8 @@ local GCD = 1.5               -- seconds; a cooldown this short is the global on
 local SUGGEST_MIN_MS = 120000 -- spells with at least this base cooldown are suggested
 local ROW_H = 24
 local MAX_ENTRIES = 40
+local FORGET_DAYS = 120       -- a character unseen this long drops off
+local STORE_KEY = "readyWarnings" -- self.shared key (in SHARED_ONLY)
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
 -- Profession cooldowns (not in the spellbook, so "Suggest" names them itself).
@@ -53,13 +64,15 @@ local F = {
   commandHelp = "warnings when the spells and items you pick are off cooldown",
   description = "A warning on your screen when a spell or item you pick is ready to use again: a Legacy talent, "
     .. "a transmute, a trinket. Drag a spell from your spellbook or an item from your bags onto the slot, or type "
-    .. "its name.",
+    .. "its name. The list is the same on all your characters, and you're told when one is ready on another "
+    .. "character too.",
   pages = {
     { key = "alert", label = "Sound and raid warning" },
   },
   options = {
     { type = "info", text = function(def) return def:GetStatus() end },
     { key = "card", type = "boolean", label = "Show a reminder on screen while something is ready", default = true },
+    { key = "others", type = "boolean", label = "Also warn about my other characters", default = true },
     { key = "chat", type = "boolean", label = "Chat message when something turns ready", default = true },
     { key = "atLogin", type = "boolean", label = "Also tell me at login what's already ready", default = true,
       cmd = "login" },
@@ -83,15 +96,48 @@ local lastShown = {}  -- for /arl report
 -- The list
 -------------------------------------------------------------------------------
 
-local function List()
-  local list = F.db and F.db.list
-  if type(list) ~= "table" then
-    list = {}
-    if F.db then
-      F.db.list = list
-    end
+-- The account-wide table: { list, chars }.
+local function Store()
+  local shared = F.shared
+  if type(shared) ~= "table" then
+    return {}
   end
-  return list
+  if type(shared[STORE_KEY]) ~= "table" then
+    shared[STORE_KEY] = {}
+  end
+  return shared[STORE_KEY]
+end
+
+local function List()
+  local store = Store()
+  if type(store.list) ~= "table" then
+    store.list = {}
+  end
+  return store.list
+end
+
+local function Chars()
+  local store = Store()
+  if type(store.chars) ~= "table" then
+    store.chars = {}
+  end
+  return store.chars
+end
+
+local function Me()
+  return ARLE:MyName()
+end
+
+-- 2d 5h, 3h 05m, 12m.
+local function Left(secs)
+  if secs >= 86400 then
+    return string.format("%dd %dh", math.floor(secs / 86400), math.floor(secs / 3600) % 24)
+  end
+  return Lib.FormatDuration(secs)
+end
+
+local function Who(name, class)
+  return Lib.ColorName({ name = name, class = class })
 end
 
 local function Key(e)
@@ -227,7 +273,71 @@ local function StateText(e, s)
   elseif s.remaining <= 0 then
     return "|cff40ff60Ready|r"
   end
-  return "|cffcccccc" .. Lib.FormatDuration(s.remaining) .. "|r"
+  return "|cffcccccc" .. Left(s.remaining) .. "|r"
+end
+
+-- The other characters' word on an entry: { { who, class, ready, left, pending } }, ready ones first.
+local function Others(e)
+  local out, me, now, key = {}, Me(), Lib.Now(), Key(e)
+  for name, c in pairs(Chars()) do
+    local cd = name ~= me and type(c) == "table" and type(c.cds) == "table" and c.cds[key]
+    if type(cd) == "table" then
+      local o = { who = name, class = c.class, pending = cd.pending == true }
+      if not o.pending then
+        local ends = tonumber(cd.ends) or 0
+        o.left = math.max(0, ends - now)
+        o.ready = o.left <= 0
+      end
+      out[#out + 1] = o
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.ready ~= b.ready then
+      return a.ready == true
+    end
+    return (a.left or math.huge) < (b.left or math.huge)
+  end)
+  return out
+end
+
+local function OtherText(o)
+  if o.pending then
+    return Who(o.who, o.class) .. ": |cffffd100in use|r"
+  elseif o.ready then
+    return Who(o.who, o.class) .. ": |cff40ff60Ready|r"
+  end
+  return Who(o.who, o.class) .. ": |cffcccccc" .. Left(o.left) .. "|r"
+end
+
+-- This character's word on every entry it knows, for the others to read.
+local function Publish(states)
+  local me = Me()
+  if not me then
+    return
+  end
+  local now = Lib.Now()
+  local cds = {}
+  for _, e in ipairs(List()) do
+    local s = states[Key(e)]
+    if s and s.known then
+      if s.remaining == math.huge then
+        cds[Key(e)] = { pending = true }
+      else
+        cds[Key(e)] = { ends = s.remaining > 0 and math.floor(now + s.remaining + 0.5) or 0 }
+      end
+    end
+  end
+  local chars = Chars()
+  if next(cds) then
+    chars[me] = { class = select(2, UnitClass("player")), at = now, cds = cds }
+  else
+    chars[me] = nil
+  end
+  for name, c in pairs(chars) do
+    if type(c) ~= "table" or type(c.at) ~= "number" or now - c.at > FORGET_DAYS * 86400 then
+      chars[name] = nil
+    end
+  end
 end
 
 -- The trade skill window knows profession cooldowns: kept for every listed spell.
@@ -506,13 +616,18 @@ local function ShowCard(ready)
   for i, r in ipairs(ready) do
     card.keys[r.key] = true
     if i > 1 then
-      others[#others + 1] = r.name
+      others[#others + 1] = r.label
     end
   end
+  local note
+  if first.who then
+    note = "Log in to " .. first.who .. " to use it."
+  elseif first.kind == "item" then
+    note = "Use it from your bags."
+  end
   card.icon:SetTexture(first.icon)
-  card:SetLines(first.text or (first.name .. " is ready"),
-    #others > 0 and ("Also ready: " .. table.concat(others, ", ")) or nil,
-    first.kind == "item" and "Use it from your bags." or nil)
+  card:SetLines(first.text or (first.label .. " is ready"),
+    #others > 0 and ("Also ready: " .. table.concat(others, ", ")) or nil, note)
   card:Show()
 end
 
@@ -552,32 +667,54 @@ function F:Evaluate()
     testUntil = nil
   end
   local blocked = Blocked()
-  local ready, fresh = {}, {}
+  local ready, fresh, states = {}, {}, {}
+  -- One check: a cooldown running (false) or over (a ready entry r).
+  local function Check(key, isReady, r)
+    if not isReady then
+      wasReady[key] = false
+      dismissed[key] = nil
+      return
+    end
+    if not dismissed[key] then
+      ready[#ready + 1] = r
+    end
+    -- (announced once it turns ready; while blocked, it waits)
+    if not wasReady[key] and not blocked then
+      if wasReady[key] == false or not firstPass or self.db.atLogin then
+        fresh[#fresh + 1] = r
+      end
+      wasReady[key] = true
+    end
+  end
   for _, e in ipairs(List()) do
     local key = Key(e)
     local s = Read(e)
-    if e.off or not s.known or s.remaining > 0 then
-      if s.known and s.remaining > 0 then
-        wasReady[key] = false
-        dismissed[key] = nil
-      end
-    else
-      local r = { key = key, kind = e.kind, name = NameOf(e), icon = IconOf(e) }
-      if not dismissed[key] then
-        ready[#ready + 1] = r
-      end
-      -- (announced once it turns ready; while blocked, it waits)
-      if not wasReady[key] and not blocked then
-        if wasReady[key] == false or not firstPass or self.db.atLogin then
-          fresh[#fresh + 1] = r
+    states[key] = s
+    local name, icon = NameOf(e), IconOf(e)
+    if not e.off and s.known and s.remaining ~= math.huge then
+      Check(key, s.remaining <= 0, { key = key, kind = e.kind, name = name, label = name, icon = icon })
+    end
+    if not e.off and self.db.others then
+      for _, o in ipairs(Others(e)) do
+        if not o.pending then
+          Check("alt:" .. o.who .. ":" .. key, o.ready, { key = "alt:" .. o.who .. ":" .. key, kind = e.kind,
+            name = name .. " (" .. o.who .. ")", label = name .. " on " .. Who(o.who, o.class), icon = icon,
+            who = o.who })
         end
-        wasReady[key] = true
       end
     end
   end
+  Publish(states)
   if not blocked then
     firstPass = false
   end
+  -- This character's own first.
+  table.sort(ready, function(a, b)
+    if (a.who == nil) ~= (b.who == nil) then
+      return a.who == nil
+    end
+    return a.name < b.name
+  end)
   if #fresh > 0 then
     local names = {}
     for _, r in ipairs(fresh) do
@@ -638,6 +775,12 @@ local function Row(pane, i)
       GameTooltip:SetItemByID(e.id)
     elseif GameTooltip.SetSpellByID then
       GameTooltip:SetSpellByID(e.id)
+    end
+    GameTooltip:AddLine(" ")
+    local s = Read(e)
+    GameTooltip:AddLine("You: " .. StateText({}, s), 1, 1, 1)
+    for _, o in ipairs(Others(e)) do
+      GameTooltip:AddLine(OtherText(o), 1, 1, 1)
     end
     GameTooltip:Show()
   end)
@@ -779,7 +922,16 @@ function F:RefreshPane(pane)
     row.icon.icon:SetDesaturated(e.off and true or false)
     local name = NameOf(e)
     row.text:SetText(e.off and ("|cff888888" .. name .. "|r") or name)
-    row.state:SetText(StateText(e, Read(e)))
+    -- This character's state, else the other character's nearest one.
+    local s, others = Read(e), Others(e)
+    local state = StateText(e, s)
+    if not e.off and not s.known and others[1] then
+      state = OtherText(others[1])
+    end
+    if not e.off and #others > (s.known and 0 or 1) then
+      state = state .. " |cff888888+" .. (#others - (s.known and 0 or 1)) .. "|r"
+    end
+    row.state:SetText(state)
     row.toggle:SetText(e.off and "Off" or "On")
     row:Show()
   end
@@ -808,8 +960,26 @@ end
 -- Lifecycle
 -------------------------------------------------------------------------------
 
+-- 0.24.0 kept the list per character: merged into the account-wide one once.
+local function MoveOldList(self)
+  local old = self.db.list
+  if type(old) ~= "table" then
+    return
+  end
+  local list = List()
+  for _, e in ipairs(old) do
+    if type(e) == "table" and (e.kind == "spell" or e.kind == "item") and type(e.id) == "number"
+      and not Find(e.kind, e.id) and #list < MAX_ENTRIES then
+      list[#list + 1] = { kind = e.kind, id = e.id, name = e.name, off = e.off }
+    end
+  end
+  self.db.list = nil
+  self:Debug("moved %d entries to the account-wide list", #old)
+end
+
 function F:OnEnable()
   wasReady, dismissed, snoozeUntil, testUntil, firstPass = {}, {}, nil, nil, true
+  MoveOldList(self)
   for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "SPELL_UPDATE_COOLDOWN", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED",
     "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_ALIVE", "PLAYER_UNGHOST", "ZONE_CHANGED_NEW_AREA" }) do
     self:On(e, self.Schedule)
@@ -859,9 +1029,22 @@ function F:GetStatus()
       end
     end
   end
-  local text = "Active · " .. ready .. " of " .. #list .. " ready"
+  local text = "Active · " .. ready .. " of " .. #list .. " ready here"
   if next then
-    text = text .. " · next: " .. nextName .. " in " .. Lib.FormatDuration(next)
+    text = text .. " · next: " .. nextName .. " in " .. Left(next)
+  end
+  if self.db.others then
+    local alts = 0
+    for _, e in ipairs(list) do
+      if not e.off then
+        for _, o in ipairs(Others(e)) do
+          if o.ready then
+            alts = alts + 1
+          end
+        end
+      end
+    end
+    text = text .. " · " .. alts .. " ready on your other characters"
   end
   return text
 end
@@ -872,7 +1055,15 @@ function F:ReportDetails()
     local s = Read(e)
     lines[#lines + 1] = string.format("%d. %s %d %s: %s", i, e.kind, e.id, NameOf(e),
       (StateText(e, s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+    for _, o in ipairs(Others(e)) do
+      lines[#lines + 1] = "     " .. (OtherText(o):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    end
   end
+  local names = {}
+  for name in pairs(Chars()) do
+    names[#names + 1] = name
+  end
+  lines[#lines + 1] = "characters on record: " .. (#names > 0 and table.concat(names, ", ") or "none")
   lines[#lines + 1] = "blocked: " .. tostring(Blocked() or "no") .. ", on the card: " .. #lastShown
     .. (snoozeUntil and snoozeUntil > GetTime() and ", snoozed" or "")
   return lines
@@ -887,6 +1078,9 @@ local function PrintList(self)
   self:Print("warnings:")
   for i, e in ipairs(list) do
     print("   " .. i .. ". " .. NameOf(e) .. "  " .. StateText(e, Read(e)))
+    for _, o in ipairs(Others(e)) do
+      print("      " .. OtherText(o))
+    end
   end
 end
 
