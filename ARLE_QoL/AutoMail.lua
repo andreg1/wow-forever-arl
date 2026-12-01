@@ -30,6 +30,17 @@
 -- player put there, nothing is touched. Nothing protected is called, and the
 -- mail tabs are never switched (clicking a tab runs Blizzard code that its
 -- send path reads later; EllesmereUI's mail alts note avoids it too).
+--
+-- From EllesmereUI's bags (when installed): Ctrl+Right-click a bag item opens
+-- a menu of your characters (the one it goes to ticked), "Don't mail it" and
+-- the settings; an envelope marks items a rule sends; the item's tooltip says
+-- to whom. Through EUI_Bags.RegisterItemOverlayIcon (its public API for other
+-- addons, EllesmereUIBags/EUI_Bags_Slots.lua): the painter keeps each slot's
+-- bag / slot / item in a weak table and hooks the slot's OnEnter / OnLeave
+-- (F:HookScript) to know the hovered one; the click is GLOBAL_MOUSE_UP, the
+-- way Item Lock reads its Alt+Right-click. Nothing is written on EUI's frames
+-- (the envelope is a texture on btn._textOverlay, as EUI's note asks). The
+-- tooltip line is a TooltipDataProcessor post-call (Item).
 local ADDON = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
@@ -47,7 +58,8 @@ local ALT_DAYS = 120       -- a character's name is forgotten after this many da
 local SUBJECT_MAX = 60
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local SETTINGS_KEY = "mailSettings" -- self.shared key (in SHARED_ONLY)
-local DEFAULTS = { rules = {}, auto = true, chat = true }
+local DEFAULTS = { rules = {}, auto = true, chat = true, bagClick = true, bagIcon = true }
+local ENVELOPE = "Interface\\Minimap\\Tracking\\Mailbox"
 
 -- The account-wide settings table.
 local function Store(def)
@@ -99,6 +111,10 @@ local F = {
     { type = "info", text = function(def) return def:GetStatus() end, page = "send" },
     Account({ key = "auto", type = "boolean", label = "Send as soon as I open a mailbox", page = "send" }),
     Account({ key = "chat", type = "boolean", label = "Say in chat what was sent", page = "send" }),
+    Account({ key = "bagClick", type = "boolean", page = "rules",
+      label = "Ctrl+Right-click a bag item to pick who gets it (EllesmereUI bags)" }),
+    Account({ key = "bagIcon", type = "boolean", page = "rules",
+      label = "Envelope on bag items that get mailed (EllesmereUI bags)" }),
     { type = "info", text = "These settings are the same on all your characters.", page = "send" },
   },
 }
@@ -269,9 +285,12 @@ local function Rules()
   return list
 end
 
+local rulesGen = 0 -- bumped on every change, so the bags' cached rules follow
+
 -- Saves the rule texts (account-wide) and redraws.
 local function SetRules(list)
   Store(F).rules = list
+  rulesGen = rulesGen + 1
   if F.OnOptionChanged then
     F:OnOptionChanged("rules")
   end
@@ -923,6 +942,7 @@ function F:OnEnable()
     BuildPlan()
     Paint()
   end
+  self:BagsEnable()
 end
 
 -- 0.18.0 kept the rules per character: they're merged into the
@@ -965,6 +985,7 @@ function F:OnDisable()
   if card then
     card:Hide()
   end
+  self:BagsDisable()
 end
 
 -------------------------------------------------------------------------------
@@ -1304,6 +1325,7 @@ end
 
 -- Item names arrive after the first look: one redraw for a burst of them.
 function F:OnItemInfo()
+  self:Debounce("bagRepaint", 0.3, function() F:BagsRepaint() end)
   if refreshQueued or not (paneFrame and paneFrame:IsVisible()) then
     return
   end
@@ -1319,6 +1341,7 @@ function F:OnOptionChanged()
     BuildPlan()
   end
   Paint()
+  self:BagsRepaint()
 end
 
 function F:GetStatus()
@@ -1356,6 +1379,251 @@ function F:ReportDetails()
     lines[#lines + 1] = "  " .. line
   end
   return lines
+end
+
+-------------------------------------------------------------------------------
+-- EllesmereUI's bags: Ctrl+Right-click menu, envelopes, tooltip line
+-------------------------------------------------------------------------------
+
+local OVERLAY_NAME = "ARLE_AutoMail"
+local bagSlots = setmetatable({}, { __mode = "k" }) -- slot button -> { bag, slot, itemID }
+local envelopes = setmetatable({}, { __mode = "k" }) -- slot button -> our texture
+local hoveredSlot
+local overlayOn = false
+local tooltipInstalled = false
+local cachedRules, cachedGen
+
+local function BagRules()
+  if cachedGen ~= rulesGen or not cachedRules then
+    cachedRules, cachedGen = Rules(), rulesGen
+  end
+  return cachedRules
+end
+
+-- The rule that decides this item, or nil (the first that matches).
+local function RuleFor(itemID)
+  local name = Items.GetInfo(itemID)
+  for _, rule in ipairs(BagRules()) do
+    if Matches(rule, itemID, name) then
+      return rule
+    end
+  end
+end
+
+local function ShowEnvelope(btn, itemID)
+  local rule = F._active and Get("bagIcon") and itemID and RuleFor(itemID)
+  local want = rule and not IsMe(rule.to)
+  local tex = envelopes[btn]
+  if not want then
+    if tex then
+      tex:Hide()
+    end
+    return
+  end
+  local host = btn._textOverlay or btn
+  if not tex then
+    tex = host:CreateTexture(nil, "OVERLAY", nil, 7)
+    tex:SetTexture(ENVELOPE)
+    tex:SetPoint("TOPRIGHT", host, "TOPRIGHT", -1, -1)
+    envelopes[btn] = tex
+  end
+  local width = Lib.Plain(host:GetWidth()) or 0
+  local size = width > 0 and math.max(10, math.min(16, math.floor(width * 0.4 + 0.5))) or 14
+  tex:SetSize(size, size)
+  tex:Show()
+end
+
+function F:BagsRepaint()
+  for btn, s in pairs(bagSlots) do
+    ShowEnvelope(btn, s.itemID)
+  end
+end
+
+local function OnSlotEnter(btn)
+  if F._active then
+    hoveredSlot = btn
+  end
+end
+
+local function OnSlotLeave(btn)
+  if hoveredSlot == btn then
+    hoveredSlot = nil
+  end
+end
+
+-- EUI's painter (runs inside its render through securecallfunction: errors
+-- are reported by EUI and never stop its render).
+local function PaintSlot(btn, data)
+  local info = data and data.info
+  local itemID = info and Lib.Plain(info.itemID)
+  if itemID and data.bag and data.slot and data.slot > 0 then
+    local s = bagSlots[btn] or {}
+    s.bag, s.slot, s.itemID = data.bag, data.slot, itemID
+    bagSlots[btn] = s
+    -- (once per button, deferred past combat, inert while the feature is off)
+    F:HookScript(btn, "OnEnter", OnSlotEnter)
+    F:HookScript(btn, "OnLeave", OnSlotLeave)
+  else
+    bagSlots[btn] = nil
+  end
+  ShowEnvelope(btn, itemID)
+end
+
+local function MouseFocus()
+  if GetMouseFoci then
+    local foci = GetMouseFoci()
+    return foci and foci[1]
+  end
+  return GetMouseFocus and GetMouseFocus()
+end
+
+-- Every item-ID rule for this item goes; name / wildcard rules stay.
+local function RemoveItemRules(itemID)
+  local list, removed = {}, 0
+  for _, text in ipairs(Get("rules") or {}) do
+    local rule = ParseRule(text)
+    if rule and rule.id == itemID then
+      removed = removed + 1
+    else
+      list[#list + 1] = text
+    end
+  end
+  if removed > 0 then
+    SetRules(list)
+  end
+  return removed
+end
+
+function F:BagMenu(bag, slot, itemID)
+  local info = SlotInfo(bag, slot)
+  local link = Items.Link(itemID)
+  if info and info.isBound then
+    self:Print(link .. " is soulbound and can't be mailed.")
+    return
+  end
+  if not (MenuUtil and MenuUtil.CreateContextMenu) then
+    self:Print("this client has no menus: use /arl mail add " .. itemID .. " = <character>.")
+    return
+  end
+  local rule = RuleFor(itemID)
+  local current = rule and rule.to
+  local byRule = rule and not rule.id -- a name or wildcard rule sends it
+  local names = MenuNames()
+  self:Debug("bag menu: item %d, rule %s", itemID, rule and rule.text or "none")
+  MenuUtil.CreateContextMenu(UIParent, function(_, root)
+    root:CreateTitle("Auto Mail: " .. (Items.GetInfo(itemID) or ("item " .. itemID)))
+    if byRule then
+      root:CreateTitle("|cff888888by the rule '" .. rule.itemText .. " = " .. rule.to .. "'|r")
+    end
+    if #names == 0 then
+      root:CreateTitle("|cff888888No characters known yet: log in on them once with ARL|r")
+    end
+    for _, c in ipairs(names) do
+      root:CreateRadio(Colored(c), function()
+        return current ~= nil and c.name:lower() == current:lower()
+      end, function()
+        ARLE.Debug.Call(F, function()
+          SetItemRule(itemID, c.name)
+          F:Print(link .. " now goes to " .. c.name .. ".")
+        end)
+      end)
+    end
+    if rule and rule.id then
+      root:CreateButton("Don't mail it", function()
+        ARLE.Debug.Call(F, function()
+          RemoveItemRules(itemID)
+          local still = RuleFor(itemID)
+          if still then
+            F:Print(link .. ": its own rule is gone, but '" .. still.itemText .. " = " .. still.to
+              .. "' still sends it (/arl mail list).")
+          else
+            F:Print(link .. " won't be mailed any more.")
+          end
+        end)
+      end)
+    end
+    root:CreateDivider()
+    root:CreateButton("Auto Mail settings...", function()
+      ARLE:Open(F.id, "rules")
+    end)
+  end)
+end
+
+local function OnCtrlRightClick()
+  local btn = hoveredSlot
+  local s = btn and bagSlots[btn]
+  if not s or not btn:IsVisible() or not btn:IsMouseOver() then
+    return
+  end
+  -- Another frame over the slot took the click (Item Lock's merchant blocker,
+  -- EllesmereUI's Quick Actions button).
+  local focus = MouseFocus()
+  if focus and focus ~= btn then
+    F:Debug("ctrl+right-click: another frame (%s) took it", tostring(focus:GetName()))
+    return
+  end
+  F:BagMenu(s.bag, s.slot, s.itemID)
+end
+
+local function InstallTooltip()
+  if tooltipInstalled then
+    return
+  end
+  tooltipInstalled = true
+  if not (TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType) then
+    F:Debug("no TooltipDataProcessor: item tooltips get no Auto Mail line")
+    return
+  end
+  -- (registered for the session, there's no unregister: while the feature is
+  -- off it returns at once; a hidden table or ID is never read; errors caught)
+  TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+    if not F._active or tt ~= GameTooltip or type(data) ~= "table" or Lib.IsSecret(data) then
+      return
+    end
+    local id = data.id
+    if type(id) ~= "number" or Lib.IsSecret(id) then
+      return
+    end
+    ARLE.Debug.Call(F, function()
+      local rule = RuleFor(id)
+      if rule and not IsMe(rule.to) then
+        tt:AddLine("Auto Mail: goes to " .. rule.to
+          .. (overlayOn and Get("bagClick") and " (Ctrl+Right-click in your bags to change)" or ""), 0.55, 0.8, 1, true)
+      end
+    end)
+  end)
+end
+
+function F:BagsEnable()
+  hoveredSlot = nil
+  InstallTooltip()
+  local bags = ARLE.Bridge.EUI.Bags()
+  if bags and type(bags.RegisterItemOverlayIcon) == "function" then
+    bags.RegisterItemOverlayIcon(OVERLAY_NAME, PaintSlot)
+    overlayOn = true
+  else
+    self:Debug("EllesmereUI Bags' overlay API isn't there: no bag menu or envelopes")
+  end
+  if not pcall(self.On, self, "GLOBAL_MOUSE_UP", function(_, _, button)
+    if button == "RightButton" and IsControlKeyDown() and not IsAltKeyDown() and Get("bagClick") then
+      OnCtrlRightClick()
+    end
+  end) then
+    self:Debug("GLOBAL_MOUSE_UP is missing: no Ctrl+Right-click menu")
+  end
+end
+
+function F:BagsDisable()
+  hoveredSlot = nil
+  for _, tex in pairs(envelopes) do
+    tex:Hide()
+  end
+  local bags = ARLE.Bridge.EUI.Bags()
+  if overlayOn and bags and type(bags.UnregisterItemOverlayIcon) == "function" then
+    bags.UnregisterItemOverlayIcon(OVERLAY_NAME)
+  end
+  overlayOn = false
+  wipe(bagSlots)
 end
 
 F.commands = {
