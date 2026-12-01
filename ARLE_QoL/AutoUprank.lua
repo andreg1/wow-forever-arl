@@ -27,6 +27,14 @@
 --   * Only "spell" actions are touched: macros and items never are. A bar
 --     spell is only replaced by a rank of the same spell name, and only when
 --     it's yours (a known player spell) or, for pet spells, no longer known.
+--   * The game's own click casting (spellbook > Click Casting) keeps each bind
+--     as an exact spell ID, and on Forever every rank has its own, so a bind
+--     stays on the rank it was made with. Its spell binds get the same swap
+--     (C_ClickBindings.GetProfileInfo, the ID changed, SetProfileByInfo: the
+--     same call Blizzard's Click Casting window saves with). Not while that
+--     window is open (its Save would put the old ranks back), nor in combat.
+--     EllesmereUI's click casting needs nothing: its binds cast by name (the
+--     highest rank) unless you pinned one to a rank on purpose.
 local ADDON = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
@@ -43,9 +51,12 @@ local F = {
   command = "uprank",
   commandHelp = "swaps lower spell ranks on your bars when you learn a new rank",
   description = "When you or your pet learn a higher rank of a spell, every lower rank of it on your action bars "
-    .. "is swapped for the new one (out of combat). Stands aside while EllesmereUI's own Auto Uprank is on.",
+    .. "and in the game's Click Casting binds is swapped for the new one (out of combat). "
+    .. "Stands aside while EllesmereUI's own Auto Uprank is on.",
   options = {
     { key = "pet", type = "boolean", label = "Pet spells too", default = true },
+    { key = "clickCast", type = "boolean", label = "Click Casting binds too",
+      desc = "the game's own Click Casting (spellbook)", default = true },
     { key = "chat", type = "boolean", label = "Chat message for each uprank", default = true },
     { type = "info", text = function(def) return def:StatusText() end },
     { type = "button", label = "Uprank all now", desc = "swaps every lower rank on your bars once", nocmd = true,
@@ -168,16 +179,85 @@ end
 local queued = { player = {}, pet = {} } -- names to uprank on the bars
 local waitingCursor = false
 
-local function Report(counts)
+-- where = "action slot" / "click-cast bind" (singular).
+local function Report(counts, where)
   if F.db.chat == false then
     return
   end
   for id, count in pairs(counts) do
     local link = (C_Spell and C_Spell.GetSpellLink and Call(C_Spell.GetSpellLink, id)) or SpellName(id) or "?"
     local rank = C_Spell and C_Spell.GetSpellSubtext and Call(C_Spell.GetSpellSubtext, id)
-    F:Print(("upranked %s%s on %d action slot%s."):format(link,
-      (type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "", count, count == 1 and "" or "s"))
+    F:Print(("upranked %s%s on %d %s%s."):format(link,
+      (type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "", count, where,
+      count == 1 and "" or "s"))
   end
+end
+
+-------------------------------------------------------------------------------
+-- The game's Click Casting
+-------------------------------------------------------------------------------
+
+local CB = C_ClickBindings
+local CB_SPELL = Enum and Enum.ClickBindingType and Enum.ClickBindingType.Spell or 1
+local clickQueued = {} -- names to uprank in the click binds
+
+local function ClickSupported()
+  return CB and CB.GetProfileInfo and CB.SetProfileByInfo and true or false
+end
+
+-- Blizzard's Click Casting window is open (reading only).
+local function ClickWindowOpen()
+  local f = _G.ClickBindingFrame
+  return f and f.IsShown and f:IsShown() and true or false
+end
+
+local function SwapClickBinds()
+  if not next(clickQueued) then
+    return
+  end
+  if F.db.clickCast == false or not ClickSupported() then
+    wipe(clickQueued)
+    return
+  end
+  if InCombatLockdown() then
+    F:OutOfCombat(SwapClickBinds)
+    return
+  end
+  if ClickWindowOpen() then
+    F:Debug("click casting window open: binds wait")
+    F:After(2, SwapClickBinds)
+    return
+  end
+  local infos = Call(CB.GetProfileInfo)
+  if not Lib.Readable(infos) then
+    F:Debug("click binds unreadable")
+    wipe(clickQueued)
+    return
+  end
+  local top, counts, changed = PlayerBook(), {}, false
+  for _, b in ipairs(infos) do
+    if Lib.Readable(b) and b.type == CB_SPELL then
+      local id = Readable(b.actionID)
+      local name = id and SpellName(id)
+      local new = name and clickQueued[name] and top[name]
+      if new and new ~= id and IsPlayerSpellKnown(id) then
+        b.actionID = new
+        counts[new] = (counts[new] or 0) + 1
+        changed = true
+      end
+    end
+  end
+  wipe(clickQueued)
+  if not changed then
+    return
+  end
+  local ok, err = pcall(CB.SetProfileByInfo, infos)
+  if not ok then
+    F:Debug("SetProfileByInfo refused: %s", tostring(err))
+    F:Print("couldn't update your Click Casting binds; swap the rank there by hand.")
+    return
+  end
+  Report(counts, "click-cast bind")
 end
 
 -- The pickup worked: PlaceAction with an empty cursor would lift the old
@@ -192,6 +272,9 @@ local function SwapQueued()
   local wantPlayer, wantPet = next(queued.player) ~= nil, next(queued.pet) ~= nil
   if not (wantPlayer or wantPet) then
     return
+  end
+  for name in pairs(queued.player) do
+    clickQueued[name] = true
   end
   local playerTop = wantPlayer and PlayerBook() or {}
   local petTop, petSlots
@@ -226,7 +309,8 @@ local function SwapQueued()
   end
   wipe(queued.player)
   wipe(queued.pet)
-  Report(counts)
+  Report(counts, "action slot")
+  SwapClickBinds()
 end
 
 local function Flush()
@@ -349,6 +433,7 @@ end
 function F:OnEnable()
   wipe(queued.player)
   wipe(queued.pet)
+  wipe(clickQueued)
   waitingCursor = false
   if not Supported() then
     self:Print("this client is missing the spellbook API it needs; nothing will be swapped.")
@@ -370,6 +455,7 @@ end
 function F:OnDisable()
   wipe(queued.player)
   wipe(queued.pet)
+  wipe(clickQueued)
   waitingCursor = false
 end
 
