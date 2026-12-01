@@ -19,6 +19,16 @@
 --                         canvas, each with `.mark` = { kind, questId, questIds,
 --                         offerQuestIds }: a "giver" offers questIds or questId,
 --                         a "turnIn" that also offers has offerQuestIds
+--   the minimap marks     children of Minimap carrying the same `.mark`: its
+--                         own mark Buttons, and Frames for a "!" / "?" drawn in
+--                         the game's look. Our badges sit in one holder frame
+--                         over the whole minimap: OMQ keeps its marks clear of
+--                         other addons' minimap frames up to 30 px, and the
+--                         holder is bigger, so it doesn't push them about.
+-- The quest giver's own tooltip (hovering the NPC in the world) gets the same
+-- lines through TooltipDataProcessor (Unit): the quests QuestieDB says the NPC
+-- starts (`questStarts`) that you can take now (your side, not done, not in
+-- the log, level reached, QuestieDB.IsDoable) and are marked.
 -- OneMoreQuest redraws on its own schedule (no hookable function), so the
 -- marks follow it on a 0.2 s ticker while the window is visible. Our marks
 -- are child frames of our own, anchored to its row buttons, so they scroll
@@ -62,14 +72,16 @@ local F = {
   extends = "OneMoreQuest",
   command = "leads",
   commandHelp = "dungeon marks on OneMoreQuest's quests and quest givers that lead to a dungeon quest",
-  description = "Marks dungeon quests, and the quests that lead to one, in OneMoreQuest's quest list, on the quest's page and on its quest givers (!) on the world map; hover for where it leads.",
+  description = "Marks dungeon quests, and the quests that lead to one, in OneMoreQuest's quest list, on the quest's page and on its quest givers (!) on the world map and minimap; hover a mark or the quest giver for where it leads.",
   options = {
     { type = "info", text = function(def) return def:GetStatus() end },
     { key = "list", type = "boolean", label = "Mark the quest list", default = true },
     { key = "direct", type = "boolean", label = "Mark dungeon quests themselves too", default = true },
     { key = "page", type = "boolean", label = "Mark the quest page", default = true },
     { key = "map", type = "boolean", label = "Mark quest givers (!) on the world map", default = true },
+    { key = "minimap", type = "boolean", label = "Mark quest givers (!) on the minimap", default = true },
     { key = "tooltip", type = "boolean", label = "Say where it leads in the tooltips", default = true },
+    { key = "npc", type = "boolean", label = "Say it when you hover the quest giver", default = true },
   },
 }
 
@@ -572,6 +584,190 @@ local function SyncMap()
   shownMarks = n
 end
 
+-------------------------------------------------------------------------------
+-- Minimap: OMQ's marks there
+-------------------------------------------------------------------------------
+
+local MINI_BADGE_MIN = 6 -- px
+local miniHolder         -- our one frame over the minimap, holding the badges
+local miniBadges = {}    -- our pool, minimap marks
+local shownMini = 0
+
+local function MiniBadge(i)
+  local b = miniBadges[i]
+  if not b then
+    b = CreateFrame("Frame", nil, miniHolder)
+    b:EnableMouse(false) -- the mark keeps its clicks and tooltip
+    local tex = b:CreateTexture(nil, "OVERLAY", nil, 7)
+    tex:SetAllPoints(b)
+    SetIcon(tex)
+    miniBadges[i] = b
+  end
+  return b
+end
+
+local function HideMini(from)
+  for i = from, #miniBadges do
+    miniBadges[i]:Hide()
+  end
+end
+
+local function SyncMinimap()
+  local minimap = _G.Minimap
+  if not (F.db.minimap and minimap and minimap:IsVisible()) then
+    HideMini(1)
+    shownMini = 0
+    return
+  end
+  if not miniHolder then
+    miniHolder = CreateFrame("Frame", nil, minimap)
+    miniHolder:SetAllPoints(minimap)
+    miniHolder:EnableMouse(false)
+  end
+  miniHolder:SetFrameLevel((minimap:GetFrameLevel() or 1) + 7)
+  local n = 0
+  for _, pin in ipairs({ minimap:GetChildren() }) do
+    local mark = pin ~= miniHolder and pin:IsVisible() and rawget(pin, "mark")
+    if type(mark) == "table" and OfferedQuests(mark) then
+      if MarkLeads(mark) then
+        n = n + 1
+        -- (OMQ scales each mark to the size the player chose: its width times its own scale)
+        local size = math.max((Lib.Plain(pin:GetWidth()) or 0) * (Lib.Plain(pin:GetScale()) or 1)
+          * MAP_BADGE_SHARE, MINI_BADGE_MIN)
+        local b = MiniBadge(n)
+        b:SetSize(size, size)
+        b:ClearAllPoints()
+        b:SetPoint("CENTER", pin, "BOTTOMRIGHT", -size * 0.15, size * 0.15)
+        b:SetFrameLevel((pin:GetFrameLevel() or 1) + 5)
+        b:Show()
+      end
+      if not marksHooked[pin] then
+        marksHooked[pin] = true
+        F:HookScript(pin, "OnEnter", OnMarkEnter)
+      end
+    end
+  end
+  HideMini(n + 1)
+  shownMini = n
+end
+
+-------------------------------------------------------------------------------
+-- The quest giver's own tooltip
+-------------------------------------------------------------------------------
+
+local function NpcIdFromGuid(guid)
+  if type(guid) ~= "string" or Lib.IsSecret(guid) then
+    return nil
+  end
+  local kind, _, _, _, _, id = strsplit("-", guid)
+  if kind == "Creature" or kind == "Vehicle" then
+    return tonumber(id)
+  end
+end
+
+local function HasBit(mask, bitIndex)
+  return math.floor(mask / 2 ^ (bitIndex - 1)) % 2 == 1
+end
+
+local function AnyDone(list)
+  for _, id in ipairs(list) do
+    if Quests.IsDone(math.abs(tonumber(id) or 0)) then
+      return true
+    end
+  end
+  return false
+end
+
+-- A quest the NPC would give you now: your side and class, not done or in
+-- the log, level reached, its earlier quests done (all of preQuestGroup, one
+-- of preQuestSingle) and none it excludes done. QuestieDB alone has no
+-- IsDoable (that's Questie's), so these are ours; Questie's is asked too when
+-- it's installed.
+local function CanTakeNow(questId, level)
+  if not Quests.ForMySide(questId) or Quests.IsDone(questId) or Quests.InLog(questId) then
+    return false
+  end
+  local need = QDB.Quest(questId, "requiredLevel")
+  if type(need) == "number" and need > level then
+    return false
+  end
+  local classes = tonumber(QDB.Quest(questId, "requiredClasses")) or 0
+  local myClass = Lib.Plain(select(3, UnitClass("player")))
+  if classes > 0 and type(myClass) == "number" and not HasBit(classes, myClass) then
+    return false
+  end
+  local group = QDB.Quest(questId, "preQuestGroup")
+  for _, id in ipairs(type(group) == "table" and group or {}) do
+    if not Quests.IsDone(math.abs(tonumber(id) or 0)) then
+      return false
+    end
+  end
+  local single = QDB.Quest(questId, "preQuestSingle")
+  if type(single) == "table" and #single > 0 and not AnyDone(single) then
+    return false
+  end
+  local exclusive = QDB.Quest(questId, "exclusiveTo")
+  if type(exclusive) == "table" and AnyDone(exclusive) then
+    return false
+  end
+  local qdb = ARLE.Bridge.Questie.Module("QuestieDB")
+  if qdb and type(qdb.IsDoable) == "function" then
+    local ok, doable = pcall(qdb.IsDoable, questId, false)
+    if ok and doable == false then
+      return false
+    end
+  end
+  return true
+end
+
+local function AddNpcLines(tt, npcId)
+  local starts = QDB.Npc(npcId, "questStarts")
+  if type(starts) ~= "table" then
+    return
+  end
+  local level = Lib.Plain(UnitLevel("player")) or 1
+  local added = false
+  for _, questId in ipairs(starts) do
+    local lead = type(questId) == "number" and Marked(questId)
+    if lead and CanTakeNow(questId, level) then
+      if not added then
+        tt:AddLine(" ")
+        added = true
+      end
+      tt:AddLine("|T" .. ICON_FILE .. ":0|t " .. MapLine(questId, lead), 1, 0.82, 0, true)
+    end
+  end
+  if added then
+    tt:Show()
+  end
+end
+
+local tooltipInstalled = false
+local function InstallNpcTooltip()
+  if tooltipInstalled then
+    return
+  end
+  tooltipInstalled = true
+  if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    -- (registered for the session, there's no unregister: while the feature is off it returns at once; a
+    -- hidden tooltip table or GUID, in combat or an instance, is never read; errors caught)
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tt, data)
+      if not F._active or tt ~= GameTooltip or not (F.db.npc and F.db.tooltip) or indexState ~= "ready" then
+        return
+      end
+      if type(data) ~= "table" or Lib.IsSecret(data) then
+        return
+      end
+      local npcId = NpcIdFromGuid(data.guid)
+      if npcId then
+        ARLE.Debug.Call(F, AddNpcLines, tt, npcId)
+      end
+    end)
+  else
+    F:Debug("no TooltipDataProcessor: the quest giver's tooltip gets no line")
+  end
+end
+
 local function HideAll()
   HideRows(1)
   shownRows = 0
@@ -581,6 +777,8 @@ local function HideAll()
   pageQuest = nil
   HideMap(1)
   shownMarks = 0
+  HideMini(1)
+  shownMini = 0
 end
 
 local function Sync()
@@ -601,6 +799,7 @@ local function Sync()
     pageQuest = nil
   end
   SyncMap()
+  SyncMinimap()
 end
 
 -------------------------------------------------------------------------------
@@ -610,6 +809,7 @@ end
 function F:OnEnable()
   indexState, leadCache = nil, {}
   self:After(1, BuildIndex) -- (out of the login rush)
+  InstallNpcTooltip()
   self:Ticker(POLL, Sync)
   self:On("QUEST_TURNED_IN", function()
     leadCache = {}
@@ -659,10 +859,15 @@ function F:GetStatus()
     return ("Active · reading quest chains (%d quests so far)"):format(indexCount)
   end
   local window, map = _G.TrailheadLog, _G.WorldMapFrame
+  local mini = F.db.minimap and ("%d quest giver%s on the minimap"):format(shownMini, shownMini == 1 and "" or "s")
   if not (map and map:IsVisible()) then
-    return "Active · marks show when the world map with OneMoreQuest's quest window is open"
+    return "Active · " .. (mini and (mini .. "; ") or "")
+      .. "the other marks show when the world map with OneMoreQuest's quest window is open"
   end
   local parts, missing = {}, {}
+  if mini then
+    parts[#parts + 1] = mini
+  end
   if window and window:IsVisible() then
     parts[#parts + 1] = ("%d in the quest list%s"):format(shownRows, pageQuest and " and the page" or "")
     if listFound == false then
