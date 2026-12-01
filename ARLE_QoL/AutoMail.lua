@@ -31,9 +31,11 @@
 -- mail tabs are never switched (clicking a tab runs Blizzard code that its
 -- send path reads later; EllesmereUI's mail alts note avoids it too).
 --
--- From EllesmereUI's bags (when installed): Ctrl+Right-click a bag item opens
+-- From EllesmereUI's bags (when installed): Shift+Right-click a bag item opens
 -- a menu of your characters (the one it goes to ticked), "Don't mail it" and
--- the settings; an envelope marks items a rule sends; the item's tooltip says
+-- the settings (bagClickWith: Shift+Right, Ctrl+Shift+Right or off; Alt+Right
+-- is Item Lock's, Ctrl+Right ItemTree's, Alt+Left Auctionator's sell
+-- shortcut, Shift+Left the chat link, Ctrl+Left the dressing room); an envelope marks items a rule sends; the item's tooltip says
 -- to whom. Through EUI_Bags.RegisterItemOverlayIcon (its public API for other
 -- addons, EllesmereUIBags/EUI_Bags_Slots.lua): the painter keeps each slot's
 -- bag / slot / item in a weak table and hooks the slot's OnEnter / OnLeave
@@ -58,7 +60,12 @@ local ALT_DAYS = 120       -- a character's name is forgotten after this many da
 local SUBJECT_MAX = 60
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local SETTINGS_KEY = "mailSettings" -- self.shared key (in SHARED_ONLY)
-local DEFAULTS = { rules = {}, auto = true, chat = true, bagClick = true, bagIcon = true }
+local DEFAULTS = { rules = {}, auto = true, chat = true, bagClickWith = "SHIFT-RIGHT", bagIcon = true }
+local BAG_CLICKS = {
+  { value = "SHIFT-RIGHT", label = "Shift+Right-click" },
+  { value = "CTRL-SHIFT-RIGHT", label = "Ctrl+Shift+Right-click" },
+  { value = "OFF", label = "Off" },
+}
 local ENVELOPE = "Interface\\Minimap\\Tracking\\Mailbox"
 
 -- The account-wide settings table.
@@ -111,8 +118,8 @@ local F = {
     { type = "info", text = function(def) return def:GetStatus() end, page = "send" },
     Account({ key = "auto", type = "boolean", label = "Send as soon as I open a mailbox", page = "send" }),
     Account({ key = "chat", type = "boolean", label = "Say in chat what was sent", page = "send" }),
-    Account({ key = "bagClick", type = "boolean", page = "rules",
-      label = "Ctrl+Right-click a bag item to pick who gets it (EllesmereUI bags)" }),
+    Account({ key = "bagClickWith", type = "select", page = "rules", values = BAG_CLICKS,
+      label = "Click a bag item to pick who gets it (EllesmereUI bags)" }),
     Account({ key = "bagIcon", type = "boolean", page = "rules",
       label = "Envelope on bag items that get mailed (EllesmereUI bags)" }),
     { type = "info", text = "These settings are the same on all your characters.", page = "send" },
@@ -1382,7 +1389,7 @@ function F:ReportDetails()
 end
 
 -------------------------------------------------------------------------------
--- EllesmereUI's bags: Ctrl+Right-click menu, envelopes, tooltip line
+-- EllesmereUI's bags: the click menu, envelopes, tooltip line
 -------------------------------------------------------------------------------
 
 local OVERLAY_NAME = "ARLE_AutoMail"
@@ -1549,7 +1556,29 @@ function F:BagMenu(bag, slot, itemID)
   end)
 end
 
-local function OnCtrlRightClick()
+-- The click picked in bagClickWith, as said to the player; nil when off.
+local function ClickWord()
+  for _, c in ipairs(BAG_CLICKS) do
+    if c.value == Get("bagClickWith") and c.value ~= "OFF" then
+      return c.label
+    end
+  end
+end
+
+-- This press is the picked click (modifiers exactly, so Item Lock's and
+-- ItemTree's clicks never open the menu too).
+local function IsBagClick(button)
+  if button ~= "RightButton" or IsAltKeyDown() or not IsShiftKeyDown() then
+    return false
+  end
+  local with = Get("bagClickWith")
+  if with == "SHIFT-RIGHT" then
+    return not IsControlKeyDown()
+  end
+  return with == "CTRL-SHIFT-RIGHT" and IsControlKeyDown()
+end
+
+local function OnBagClick()
   local btn = hoveredSlot
   local s = btn and bagSlots[btn]
   if not s or not btn:IsVisible() or not btn:IsMouseOver() then
@@ -1559,7 +1588,7 @@ local function OnCtrlRightClick()
   -- EllesmereUI's Quick Actions button).
   local focus = MouseFocus()
   if focus and focus ~= btn then
-    F:Debug("ctrl+right-click: another frame (%s) took it", tostring(focus:GetName()))
+    F:Debug("bag click: another frame (%s) took it", tostring(focus:GetName()))
     return
   end
   F:BagMenu(s.bag, s.slot, s.itemID)
@@ -1588,7 +1617,8 @@ local function InstallTooltip()
       local rule = RuleFor(id)
       if rule and not IsMe(rule.to) then
         tt:AddLine("Auto Mail: goes to " .. rule.to
-          .. (overlayOn and Get("bagClick") and " (Ctrl+Right-click in your bags to change)" or ""), 0.55, 0.8, 1, true)
+          .. ((overlayOn and ClickWord()) and (" (" .. ClickWord() .. " in your bags to change)") or ""),
+          0.55, 0.8, 1, true)
       end
     end)
   end)
@@ -1605,11 +1635,11 @@ function F:BagsEnable()
     self:Debug("EllesmereUI Bags' overlay API isn't there: no bag menu or envelopes")
   end
   if not pcall(self.On, self, "GLOBAL_MOUSE_UP", function(_, _, button)
-    if button == "RightButton" and IsControlKeyDown() and not IsAltKeyDown() and Get("bagClick") then
-      OnCtrlRightClick()
+    if IsBagClick(button) then
+      OnBagClick()
     end
   end) then
-    self:Debug("GLOBAL_MOUSE_UP is missing: no Ctrl+Right-click menu")
+    self:Debug("GLOBAL_MOUSE_UP is missing: no bag click menu")
   end
 end
 
