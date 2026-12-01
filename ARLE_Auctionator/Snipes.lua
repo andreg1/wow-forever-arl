@@ -219,6 +219,7 @@ local function BrowseRows(candidates)
 end
 
 -- Sorted, cut, stored and said.
+-- quiet: a re-save after Check top (the scan's time stays: "last scan" is when the items were scanned).
 local function Save(rows, total, source, partial, quiet)
   table.sort(rows, function(x, y)
     if x.profit ~= y.profit then
@@ -230,7 +231,8 @@ local function Save(rows, total, source, partial, quiet)
     rows[i] = nil
   end
   local s = Store()
-  s.at, s.total, s.rows, s.source, s.partial = time(), total, rows, source, partial
+  s.at = (quiet and s.at and s.at > 0) and s.at or time()
+  s.total, s.rows, s.source, s.partial = total, rows, source, partial
   local profit, upTo = 0, false
   for _, row in ipairs(rows) do
     profit = profit + row.profit
@@ -585,9 +587,18 @@ local function OnBrowse(event, ...)
   end
 end
 
+-- Logistics' scan reads the same browse events: one at a time, or each takes the other's pages as its own.
+local function LogisticsBusy()
+  local W = ns.Logistics
+  return W and W.scan and W.scan.running
+end
+
 function S.Scan()
   if job.phase then
     return false, "a scan is already running"
+  end
+  if LogisticsBusy() then
+    return false, "Logistics is scanning the auction house: wait for it (or stop it) first"
   end
   if not AHOpen() then
     return false, "open the auction house first"
@@ -610,6 +621,9 @@ end
 function S.CheckTop(n)
   if job.phase then
     return false, "a scan is already running"
+  end
+  if LogisticsBusy() then
+    return false, "Logistics is scanning the auction house: wait for it (or stop it) first"
   end
   if not (AHOpen() and C_AuctionHouse.SendSearchQuery) then
     return false, "open the auction house first"
@@ -820,6 +834,12 @@ local function OnAuctionatorDone()
 end
 
 function F:OnEnable()
+  -- (the buy list listens through the Auction House entry: a part on turns it on too)
+  self:After(0, function()
+    if ns.AuctionHouse and ns.AuctionHouse.PartOn then
+      ns.AuctionHouse.PartOn()
+    end
+  end)
   job.phase, job.query, pendingReplicate = nil, nil, false
   wipe(sellMemo)
   wipe(seen)

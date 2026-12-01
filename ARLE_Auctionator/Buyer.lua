@@ -35,6 +35,7 @@ local Kit, Skin = ARLE.UI.Kit, ARLE.Skin
 local SEARCH_WAIT = 8 -- s without a search answer: ask again
 local SEARCH_TRIES = 3 -- then the line is skipped
 local BUY_WAIT = 8 -- s without a purchase answer: look again
+local CONFIRM_WAIT = 30 -- s a commodity quote waits for its confirm press: then it's dropped and asked again
 local MAX_PAGES = 3 -- item search pages read for an auction that fits
 local MAX_FAILS = 3 -- failed purchases before a line is skipped
 local BUTTON_NAME = "ARLE_BuyNext"
@@ -186,8 +187,12 @@ end
 
 -- A panel's list: into = { [id] = { qty, unit, mat, hard, key } } (B.Collect / B.Add; `hard` = a fixed cap per
 -- item, e.g. Snipes' vendor price - 1). Replaces that panel's lines. Materials reached through a craft count
--- the ones in your bags. Returns how many lines and the most it could cost.
+-- the ones in your bags. Returns how many lines and the most it could cost; nil and why while a purchase is still
+-- being answered (replacing its line then would lose the purchase, and buy it again).
 function B.Load(from, into)
+  if step == "buying" then
+    return nil, "a purchase is still going through: try again in a moment"
+  end
   local keep = {}
   for _, line in ipairs(lines) do
     if line.from ~= from then
@@ -400,6 +405,39 @@ local function ReadItem(line, key)
   return best
 end
 
+-- An empty answer the server sometimes gives first (Snipes' lookups see it too): no results, or not all of them
+-- with none counted. Such an answer is searched again before a line is called gone or skipped.
+local function EmptyAnswer(commodity, line, key)
+  local has, full, qty
+  if commodity then
+    has = Lib.Call(C_AuctionHouse.HasSearchResults, Key(line))
+    full = Lib.Call(C_AuctionHouse.HasFullCommoditySearchResults, line.id)
+    qty = Lib.Call(C_AuctionHouse.GetCommoditySearchResultsQuantity, line.id)
+  else
+    has = Lib.Call(C_AuctionHouse.HasSearchResults, key)
+    full = Lib.Call(C_AuctionHouse.HasFullItemSearchResults, key)
+    qty = Lib.Call(C_AuctionHouse.GetItemSearchResultsQuantity, key)
+  end
+  return has == false or (has == true and full == false and qty == 0)
+end
+
+-- Nothing fits the cap: search again after an empty answer (up to SEARCH_TRIES), else the line is done (a hard
+-- cap: nothing left under vendor price) or skipped.
+local function NoneFits(commodity, line, key)
+  if EmptyAnswer(commodity, line, key) and sent.tries < SEARCH_TRIES then
+    Trace("buy: empty answer for %s: asking again", Name(line.id))
+    step, sent.at = "search", GetTime() - SEARCH_WAIT -- (the pump sends it again once the throttle allows)
+    return
+  end
+  if line.hard then
+    Gone(line)
+  else
+    Skip(line, ("none at or under %s"):format(Money(line.cap)))
+  end
+  Notify()
+  B.Pump()
+end
+
 local function Offer(o)
   offer = o
   step = "ready"
@@ -443,13 +481,7 @@ local function OnResults(event, arg)
   if commodity then
     local qty, total = ReadCommodity(line)
     if qty <= 0 then
-      if line.hard then
-        Gone(line)
-      else
-        Skip(line, ("none at or under %s"):format(Money(line.cap)))
-      end
-      Notify()
-      B.Pump()
+      NoneFits(true, line)
       return
     end
     Offer({ commodity = true, qty = qty, total = total, unit = total / qty })
@@ -465,13 +497,7 @@ local function OnResults(event, arg)
       Lib.Call(C_AuctionHouse.RequestMoreItemSearchResults, arg)
       return
     end
-    if line.hard then
-      Gone(line)
-    else
-      Skip(line, ("none at or under %s"):format(Money(line.cap)))
-    end
-    Notify()
-    B.Pump()
+    NoneFits(false, line, arg)
   end
 end
 
@@ -607,8 +633,10 @@ function B.Press()
   Notify()
 end
 
+-- A commodity's quote: the first after StartCommoditiesPurchase, and any later one while it waits for the
+-- confirm press (the server re-quotes when the cheap stacks sell): each is checked against the cap again.
 local function OnPrice(_, unit, total)
-  if step ~= "start" or not (offer and cur) then
+  if (step ~= "start" and step ~= "confirm") or not (offer and cur) then
     return
   end
   unit, total = Lib.Plain(unit), Lib.Plain(total)
@@ -626,8 +654,12 @@ local function OnPrice(_, unit, total)
     B.Pump()
     return
   end
+  if step == "confirm" and offer.total ~= total then
+    note = ("%s's price changed: check it, then confirm"):format(Name(cur.id))
+    Trace("buy: %s quote now %s", Name(cur.id), Money(total))
+  end
   offer.total, offer.unit = total, unit
-  step = "confirm"
+  step, sent.at = "confirm", GetTime()
   Notify()
 end
 
@@ -692,6 +724,14 @@ function B.Pump()
   elseif step == "start" then
     if now - sent.at > SEARCH_WAIT then
       Failed("no price came")
+    end
+  elseif step == "confirm" then
+    if now - sent.at > CONFIRM_WAIT then
+      -- (an old quote may not be the price any more: cancelled, and looked up again)
+      note = ("%s's quote ran out: looking again"):format(Name(cur.id))
+      Trace("buy: %s", note)
+      B.Reset()
+      Notify()
     end
   elseif step == "buying" then
     if now - sent.at > BUY_WAIT and offer then

@@ -62,7 +62,11 @@ function I.Name(itemID)
 end
 
 function I.Link(itemID)
-  local _, link = I.GetInfo and I.GetInfo(itemID)
+  local link
+  if I.GetInfo then
+    -- (not `I.GetInfo and I.GetInfo(id)`: an `and` keeps only the first value, the name)
+    link = select(2, I.GetInfo(itemID))
+  end
   return link or ("[" .. I.Name(itemID) .. "]")
 end
 

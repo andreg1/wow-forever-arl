@@ -1377,8 +1377,19 @@ function ARLE:Toggle()
   main:SetShown(not main:IsShown())
 end
 
+-- A hidden feature (hidden=1) whose switch and settings are a page of another entry: /arl open <it> opens that
+-- page (the Auction House entry's parts).
+function ARLE:ShowInside(id, hostId, page)
+  self.shownInside = self.shownInside or {}
+  self.shownInside[id] = { id = hostId, page = page }
+end
+
 -- Opens the panel on one module (used by the EllesmereUI options page).
 function ARLE:Open(id, page)
+  local inside = id and self.shownInside and self.shownInside[id]
+  if inside then
+    id, page = inside.id, page or inside.page
+  end
   if id then
     selected, selectedPage = id, page
   end

@@ -703,8 +703,9 @@ local function GroupRank(name)
   return name == "General" and 0 or 1
 end
 
--- { { name=, addon=, loaded=, modules={info...} }, ... } in display order.
-function ARLE:GetGroups()
+-- { { name=, addon=, loaded=, modules={info...} }, ... } in display order. withHidden: also the features kept
+-- out of the panel's list (hidden=1), for /arl report and /arl list.
+function ARLE:GetGroups(withHidden)
   local byName, groups, seen = {}, {}, {}
   local function add(id)
     if seen[id] then
@@ -713,7 +714,7 @@ function ARLE:GetGroups()
     seen[id] = true
     local def = self.modules[id]
     local cat = self.catalog[id]
-    if (cat and cat.hidden) or (def and def.hidden) then
+    if not withHidden and ((cat and cat.hidden) or (def and def.hidden)) then
       return -- e.g. the Auction House entry's parts: their settings are its pages
     end
     if def and def.visible then

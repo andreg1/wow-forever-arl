@@ -96,6 +96,10 @@ local function BuyAll(list)
     end
   end
   local n, most = B.Load("Snipes", into)
+  if not n then
+    F():Print(most) -- (a purchase is still being answered)
+    return
+  end
   if n == 0 then
     F():Print("nothing to buy there.")
   else

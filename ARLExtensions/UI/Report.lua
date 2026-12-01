@@ -56,7 +56,7 @@ function ARLE:ReportText()
     tostring(select(2, UnitClass("player"))), tostring(self.GuildState and self:GuildState() or "?")))
   add("")
   add("== Features")
-  for _, group in ipairs(self.ready and self:GetGroups() or {}) do
+  for _, group in ipairs(self.ready and self:GetGroups(true) or {}) do
     for _, info in ipairs(group.modules) do
       if not info.builtin then
         add(string.format("  [%s] %s (%s) v%s: %s", info.state or "?", info.title, info.id,

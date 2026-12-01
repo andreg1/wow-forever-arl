@@ -468,6 +468,72 @@ function W.ResetCosts()
   wipe(knownMemo)
 end
 
+-- What you hold, spent once across a plan: the rows price each writ or crate as if it alone used your bags, but
+-- a plan's copies and writs share them, so an item you hold covers one copy, not every copy. With "use what I
+-- have" off the pool is empty. Take returns how many it gave; a copy that doesn't fit is put back with Undo.
+function W.NewPool()
+  local bags = F.db.useBags ~= false
+  local held, taken = {}, {}
+  local pool = {}
+  function pool.Peek(id)
+    if not (bags and id) then
+      return 0
+    end
+    if held[id] == nil then
+      held[id] = Items.Count(id, true) or 0
+    end
+    return held[id]
+  end
+  function pool.Take(id, n)
+    local got = math.min(pool.Peek(id), n or 0)
+    if got > 0 then
+      held[id] = held[id] - got
+      taken[#taken + 1] = { id, got }
+    end
+    return got
+  end
+  -- A mark to undo back to.
+  function pool.Mark()
+    return #taken
+  end
+  function pool.Undo(mark)
+    for i = #taken, mark + 1, -1 do
+      local t = taken[i]
+      held[t[1]] = held[t[1]] + t[2]
+      taken[i] = nil
+    end
+  end
+  return pool
+end
+
+-- What `qty` of an item costs to get now, after what the pool still holds: cost, how many to get; nil when
+-- some are needed and no price is known.
+function W.PoolFill(pool, node, id, qty)
+  local need = qty - pool.Take(id, qty)
+  if need <= 0 then
+    return 0, 0
+  end
+  if not (node and node.cost) then
+    return nil
+  end
+  return node.cost * need, need
+end
+
+-- Adds a copy's purchases to an entry's plan: e.planPaper = { id, qty, price } (papers or crates bought as they
+-- are), e.planItems[id] = { node, qty } (what to get for the items: bought or a craft's materials).
+function W.PlanAdd(e, paperId, paperPrice, itemId, node, qty)
+  if paperId and paperPrice then
+    e.planPaper = e.planPaper or { id = paperId, qty = 0, price = paperPrice }
+    e.planPaper.qty = e.planPaper.qty + 1
+  end
+  if itemId and qty and qty > 0 then
+    e.planItems = e.planItems or {}
+    local x = e.planItems[itemId] or { node = node, qty = 0 }
+    e.planItems[itemId] = x
+    x.qty = x.qty + qty
+  end
+end
+
 local function QuestDone(q)
   if not (q and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted) then
     return false
@@ -593,6 +659,7 @@ function W.ReceiptEntry()
   local best = C.BestPerFavor()
   local bags = F.db.useBags ~= false
   local crate, crateNode, crateHeld = nil, nil, 0
+  local buy -- (the cheapest crate to buy, for the copies your held ones don't cover)
   local ids = {}
   for _, c in ipairs(W.Crates()) do
     if c.kind == "crate" then
@@ -607,11 +674,15 @@ function W.ReceiptEntry()
     if cost and (not crate or cost < crate.cost) then
       crate, crateNode, crateHeld = { id = id, cost = cost }, n, held
     end
+    if n and n.cost and (not buy or n.cost < buy.cost) then
+      buy = { id = id, node = n, cost = n.cost }
+    end
   end
   local w = { id = RECEIPT, item = crate and crate.id or data.generic or RECEIPT, count = 1, rank = 0,
     rep = RECEIPT_REP, receipt = true }
   local e = { w = w, receipt = true, repeatable = true, done = false, haveWrit = 0, haveItem = crateHeld,
-    node = crateNode, need = crateHeld > 0 and 0 or 1, favorEach = best and best.perFavor, favorFrom = best }
+    node = crateNode, need = crateHeld > 0 and 0 or 1, favorEach = best and best.perFavor, favorFrom = best,
+    crateIds = ids, buyCrate = buy }
   e.writPrice = best and best.perFavor * RECEIPT_FAVOR or nil
   e.writCost = e.writPrice
   e.listed = e.writPrice ~= nil
@@ -629,45 +700,79 @@ function W.Budget(key)
   return gold > 0 and gold * 10000 or nil
 end
 
--- How many copies at `each` fit in what's left of a budget (`left` nil = no budget): n, or fewer and true.
-function W.Fit(n, each, left)
-  if not left or each <= 0 then
-    return n, false
-  end
-  local fit = math.floor(left / each + 1e-9)
-  if fit < n then
-    return math.max(0, fit), true
-  end
-  return n, false
-end
-
 -- The cheapest writs to buy now: one of each, not done today, priced; until the next standing is reached (or
 -- PLAN_MAX), and within the budget (copper; a writ that doesn't fit is passed over for a cheaper one; with a budget
 -- and no next standing, until it's spent). A repeatable row (the receipt) fills what's left when its turn comes.
+-- What you hold counts once across the plan (W.NewPool), so the plan's cost and its buy list (e.planPaper,
+-- e.planItems) can be more than the rows' totals added up.
 -- Marks e.plan (and e.planCount); returns { count, receipts, cost, rep, toNext, budget, capped }.
+local RECEIPTS_MAX = 200 -- receipts in a plan with a budget and no next standing
+
+-- One more copy of a writ (or receipt) from the pool: its cost and a function that records what it buys on the
+-- entry (called once the copy fits), or nil when it can't be priced.
+local function WritCopy(e, pool)
+  if e.receipt then
+    -- (the receipt costs Favor, valued in gold; the empty crate is held or bought)
+    if not e.writPrice then
+      return nil
+    end
+    for _, id in ipairs(e.crateIds or {}) do
+      if pool.Take(id, 1) > 0 then
+        return e.writPrice, function() end
+      end
+    end
+    local buy = e.buyCrate
+    if not buy then
+      return nil
+    end
+    return e.writPrice + buy.cost, function()
+      W.PlanAdd(e, nil, nil, buy.id, buy.node, 1)
+    end
+  end
+  local paper = pool.Take(e.w.id, 1) > 0 and 0 or e.writPrice
+  local fill, need = W.PoolFill(pool, e.node, e.w.item, e.w.count)
+  if not (paper and fill) then
+    return nil
+  end
+  return paper + fill, function()
+    W.PlanAdd(e, paper > 0 and e.w.id or nil, e.writPrice, e.w.item, e.node, need)
+  end
+end
+
 function W.Plan(list, standing, budget)
   local goal = standing and standing.toNext
   local p = { count = 0, receipts = 0, cost = 0, rep = 0, toNext = goal, budget = budget, capped = false }
+  local pool = W.NewPool()
   for _, e in ipairs(list) do
-    e.plan, e.planCount = nil, nil
-    if not e.done and e.total and (e.listed or e.writCost == 0) then
+    e.plan, e.planCount, e.planPaper, e.planItems = nil, nil, nil, nil
+    if not e.done and e.total then
       local enough = goal and p.rep >= goal or (not goal and not budget and p.count >= PLAN_MAX)
       if not enough then
-        local left = budget and (budget - p.cost)
+        local want = 1
         if e.repeatable then
-          local n = goal and math.ceil((goal - p.rep) / e.w.rep) or (budget and math.huge) or 0
-          local capped
-          n, capped = W.Fit(n, e.total, left)
-          p.capped = p.capped or capped
-          if n > 0 and n < math.huge then
-            e.plan, e.planCount = true, n
-            p.receipts, p.cost, p.rep = n, p.cost + e.total * n, p.rep + e.w.rep * n
+          want = goal and math.ceil((goal - p.rep) / e.w.rep) or (budget and RECEIPTS_MAX) or 0
+        end
+        local n = 0
+        while n < want do
+          local mark = pool.Mark()
+          local cost, record = WritCopy(e, pool)
+          if not cost or (budget and p.cost + cost > budget) then
+            -- (doesn't fit, or no price: put back what it took; a cheaper writ further down may still fit)
+            pool.Undo(mark)
+            p.capped = p.capped or (cost ~= nil)
+            break
           end
-        elseif left and e.total > left then
-          p.capped = true
-        else
-          e.plan = true
-          p.count, p.cost, p.rep = p.count + 1, p.cost + e.total, p.rep + e.w.rep
+          record()
+          n = n + 1
+          p.cost, p.rep = p.cost + cost, p.rep + e.w.rep
+        end
+        if n > 0 then
+          e.plan, e.planCount = true, n
+          if e.repeatable then
+            p.receipts = n
+          else
+            p.count = p.count + 1
+          end
         end
       end
     end
@@ -837,17 +942,32 @@ local function Take(results)
   end
 end
 
-local function QueryDone()
+-- failed: no full answer came (a timeout, AUCTION_HOUSE_BROWSE_FAILURE). Then nothing is marked searched and no
+-- price is dropped (what came before still counts: "not for sale" is only said after a whole answer); the query
+-- goes once more to the back of the queue.
+local function QueryDone(failed)
   local q = scan.current
   if not q then
     return
   end
   local s = ScanStore()
   local now = time()
-  for id in pairs(q.want) do
-    s.searched[id] = now
-    if not scan.found[id] then
-      s.prices[id] = nil
+  if failed then
+    if not q.retried then
+      q.retried, q.more = true, false
+      scan.current = nil
+      scan.queue[#scan.queue + 1] = q
+      F:Debug("query failed (%s): trying it once more", q.kind)
+      Notify()
+      return
+    end
+    F:Debug("query failed twice (%s): its items keep their last prices", q.kind)
+  else
+    for id in pairs(q.want) do
+      s.searched[id] = now
+      if not scan.found[id] then
+        s.prices[id] = nil
+      end
     end
   end
   scan.done = scan.done + (q.kind == "keyword" and 1 or #q.ids)
@@ -951,7 +1071,7 @@ local function Pump()
       Lib.Call(C_AuctionHouse.RequestMoreBrowseResults)
     elseif GetTime() - q.sentAt > QUERY_TIMEOUT then
       F:Debug("query timed out (%s)", q.kind)
-      QueryDone()
+      QueryDone(true)
     end
     return
   end
@@ -981,7 +1101,7 @@ function W.OnBrowse(event, ...)
   end
   if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
     F:Debug("browse failure")
-    QueryDone()
+    QueryDone(true)
     return
   end
   if event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
@@ -1000,6 +1120,10 @@ end
 function W.StartScan()
   if scan.running then
     return false, "a scan is already running"
+  end
+  -- (Snipes reads the same browse events: one scan at a time, or each takes the other's pages as its own)
+  if ns.Snipes and ns.Snipes.Busy and ns.Snipes.Busy() then
+    return false, "Snipes is scanning the auction house: wait for it (or stop it) first"
   end
   if not W.Load() then
     return false, "ItemTree's supply data isn't there (install or turn on ItemTree)"
@@ -1063,6 +1187,12 @@ end
 W.Money = Money
 
 function F:OnEnable()
+  -- (the buy list listens through the Auction House entry: a part on turns it on too)
+  self:After(0, function()
+    if ns.AuctionHouse and ns.AuctionHouse.PartOn then
+      ns.AuctionHouse.PartOn()
+    end
+  end)
   wipe(vendorMemo)
   scan.running, scan.current = false, nil
   self:On("AUCTION_HOUSE_SHOW", function()

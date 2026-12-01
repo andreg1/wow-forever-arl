@@ -110,32 +110,72 @@ function C.Goal()
     need = have and math.max(0, goal - have) or goal }
 end
 
+-- One more copy of a crate from the pool (Logistics.lua's W.NewPool: what you hold counts once across the plan):
+-- its cost and a function recording what it buys on the entry, or nil when it can't be priced. The cheapest
+-- bundle is picked again for each copy, since the one you held enough for runs out.
+local function CrateCopy(e, pool)
+  local L = W()
+  local paper = pool.Take(e.c.id, 1) > 0 and 0 or e.price
+  if not paper then
+    return nil
+  end
+  local best
+  for _, b in ipairs(e.bundles or {}) do
+    local need = math.max(0, b.count - pool.Peek(b.item))
+    local fill = need == 0 and 0 or (b.node and b.node.cost and b.node.cost * need)
+    if fill and (not best or fill < best.fill) then
+      best = { b = b, fill = fill }
+    end
+  end
+  if e.bundles and #e.bundles > 0 and not best then
+    return nil
+  end
+  local fill, need, b = 0, 0, best and best.b
+  if b then
+    fill, need = L.PoolFill(pool, b.node, b.item, b.count)
+  end
+  return paper + fill, function()
+    L.PlanAdd(e, paper > 0 and e.c.id or nil, e.price, b and b.item, b and b.node, need)
+  end
+end
+
 -- The cheapest crates to buy now until the goal's Favor is covered (or PLAN_MAX without a goal), within the
--- budget (copper, nil = none; with a budget and no goal, until it's spent): marks e.plan and e.planCount; returns
--- { count, cost, favor, need, short, budget, capped }.
+-- budget (copper, nil = none; with a budget and no goal, until it's spent): marks e.plan and e.planCount (and
+-- what to buy: e.planPaper, e.planItems); returns { count, cost, favor, need, short, budget, capped }.
 function C.Plan(list, goal, budget)
   local need = goal and goal.need
   local p = { count = 0, cost = 0, favor = 0, need = need, budget = budget, capped = false }
+  local pool = W().NewPool()
   for _, e in ipairs(list) do
-    e.plan, e.planCount = nil, nil
+    e.plan, e.planCount, e.planPaper, e.planItems = nil, nil, nil, nil
     if e.perFavor and (e.listed or e.crateCost == 0) then
       local enough = need and p.favor >= need or (not need and not budget and p.count >= PLAN_MAX)
       if not enough then
-        local copies = 1
-        local avail = e.crateCost == 0 and e.held or (e.qty or 1)
+        -- (as many as you hold plus what's listed; one where only Auctionator's price is known)
+        local avail = pool.Peek(e.c.id) + (e.qty or (e.listed and 1 or 0))
+        local want = 1
         if need then
-          copies = math.min(math.max(1, avail), PLAN_COPIES, math.ceil((need - p.favor) / e.c.favor))
+          want = math.min(math.max(1, avail), PLAN_COPIES, math.ceil((need - p.favor) / e.c.favor))
         elseif budget then
-          copies = math.min(math.max(1, avail), PLAN_COPIES)
+          want = math.min(math.max(1, avail), PLAN_COPIES)
         end
-        local capped
-        copies, capped = W().Fit(copies, e.total, budget and (budget - p.cost))
-        p.capped = p.capped or capped
+        local copies = 0
+        while copies < want do
+          local mark = pool.Mark()
+          local cost, record = CrateCopy(e, pool)
+          if not cost or (budget and p.cost + cost > budget) then
+            pool.Undo(mark)
+            p.capped = p.capped or (cost ~= nil)
+            break
+          end
+          record()
+          copies = copies + 1
+          p.cost = p.cost + cost
+          p.favor = p.favor + e.c.favor
+        end
         if copies > 0 then
           e.plan, e.planCount = true, copies
           p.count = p.count + copies
-          p.cost = p.cost + e.total * copies
-          p.favor = p.favor + e.c.favor * copies
         end
       end
     end

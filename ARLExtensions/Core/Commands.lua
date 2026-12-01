@@ -488,7 +488,7 @@ Builtin({ name = "list", aliases = { "ls", "modules", "features" }, open = true,
       ARLE:Print("Still loading.")
       return
     end
-    for _, group in ipairs(ARLE:GetGroups()) do
+    for _, group in ipairs(ARLE:GetGroups(true)) do
       ARLE:Print("|cffffd100" .. group.label .. "|r")
       for _, info in ipairs(group.modules) do
         local mark = info.builtin and "" or (info.enabled and "|cff73e673on|r  " or "|cff999999off|r  ")

@@ -650,12 +650,21 @@ end
 -- Tooltip line (installed once; does nothing while the feature is off)
 -------------------------------------------------------------------------------
 
+local TIP_FRESH = 5 -- seconds a tooltip's crafting costs are reused
+local tipResetAt = 0
+
 local function AddTooltipLine(tt, id)
   if not (F._active and F.db.tooltip ~= false and id and byID[id]) then
     return
   end
   local t = byID[id]
   local qty, tickets = TurnIn(t)
+  -- (costs are remembered between panel paints: a tooltip asks fresh ones, at most every TIP_FRESH seconds)
+  local now = GetTime()
+  if ns.Logistics and ns.Logistics.ResetCosts and now - tipResetAt > TIP_FRESH then
+    tipResetAt = now
+    ns.Logistics.ResetCosts()
+  end
   local node = Cost(id)
   local text = ("Darkmoon: %d for %d ticket%s"):format(qty, tickets, tickets == 1 and "" or "s")
   if node and node.cost then
@@ -697,6 +706,12 @@ end
 -- nothing while the feature is off.
 local dbHooked = false
 function F:OnEnable()
+  -- (the buy list listens through the Auction House entry: a part on turns it on too)
+  self:After(0, function()
+    if ns.AuctionHouse and ns.AuctionHouse.PartOn then
+      ns.AuctionHouse.PartOn()
+    end
+  end)
   InstallTooltip()
   pending = nil
   calendar.at = -1e9

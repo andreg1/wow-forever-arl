@@ -28,7 +28,13 @@ ns.ARLTab = H
 
 local host, content, strip, buttons = nil, nil, nil, nil
 local current -- the panel id shown (this session)
-local waiting = false
+local waiting = false -- GetTime() of the last wait for Auctionator's tabs, or false
+
+-- A wait in progress. The wait's timer belongs to the feature that started it and is dropped when that feature
+-- goes off, so a wait older than a few steps is over (else the tab would never be made this session).
+local function Waiting()
+  return waiting and GetTime() - waiting < WAIT_STEP * 5
+end
 
 -- panel = { id, title, order, width, feature, tip, settings (its page in the Auction House entry), build(parent) }
 function H.Register(panel)
@@ -186,7 +192,7 @@ local function Make(tries)
   end
   if not AuctionatorReady() and tries < WAIT_MAX and AuctionHouseFrame:IsShown() then
     -- (after Auctionator's tabs, so ours is the last)
-    waiting = true
+    waiting = GetTime()
     owner:After(WAIT_STEP, function()
       Make(tries + 1)
     end)
@@ -203,7 +209,7 @@ end
 
 -- From a feature's AUCTION_HOUSE_SHOW, and when one is turned on with the AH open.
 function H.Attach()
-  if not host and not waiting then
+  if not host and not Waiting() then
     Make(0)
   end
   H.Update()
@@ -218,7 +224,7 @@ function H.Update(gone)
     b:SetShown(any)
   end
   if not host then
-    if any and AuctionHouseFrame and AuctionHouseFrame:IsShown() and not waiting then
+    if any and AuctionHouseFrame and AuctionHouseFrame:IsShown() and not Waiting() then
       Make(0)
     end
     leaving = nil

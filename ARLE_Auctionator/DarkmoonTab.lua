@@ -222,6 +222,10 @@ local function BuyPlan(entries)
     end
   end
   local count, most = B.Load("Darkmoon", into)
+  if not count then
+    F():Print(most) -- (a purchase is still being answered)
+    return
+  end
   if count == 0 then
     F():Print("nothing to buy in that plan.")
   else

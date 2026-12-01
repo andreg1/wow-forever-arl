@@ -294,34 +294,29 @@ local function Shop(entries)
 end
 
 -- The plan as a buy list (Buyer.lua): the papers, and what to buy for the items (a craft's materials).
+local cancelled = setmetatable({}, { __mode = "k" }) -- edit boxes left with Escape
+
 local function BuyPlan(entries)
   local B = ns.Buyer
   if not B then
     return
   end
+  -- (the plan recorded what each entry buys, with what you hold counted once: W.Plan / C.Plan)
   local into = {}
   for _, e in ipairs(entries) do
-    local copies = e.planCount or 1
-    if e.c then
-      if e.crateCost and e.crateCost > 0 then
-        B.Add(into, e.c.id, copies, e.price)
-      elseif e.held then
-        B.Add(into, e.c.id, copies - e.held, e.price)
-      end
-      if e.need and e.need > 0 then
-        B.Collect(e.node, e.need * copies, into)
-      end
-    elseif e.receipt then
-      -- (the receipt itself costs Favor, not gold: only the empty crate is bought)
-      B.Collect(e.node, copies - (e.haveItem or 0), into)
-    else
-      if e.writCost and e.writCost > 0 then
-        B.Add(into, e.w.id, 1, e.writPrice)
-      end
-      B.Collect(e.node, e.need, into)
+    local paper = e.planPaper
+    if paper and paper.qty > 0 then
+      B.Add(into, paper.id, paper.qty, paper.price)
+    end
+    for _, x in pairs(e.planItems or {}) do
+      B.Collect(x.node, x.qty, into)
     end
   end
   local n, most = B.Load("Logistics", into)
+  if not n then
+    F():Print(most) -- (a purchase is still being answered)
+    return
+  end
   if n == 0 then
     F():Print("nothing to buy in that plan (or no price for it yet: scan first).")
   else
@@ -998,6 +993,10 @@ local function Create(parent)
   end
   F():Script(f.budget, "OnEnterPressed", SaveBudget)
   F():Script(f.budget, "OnEditFocusLost", function(box)
+    if cancelled[box] then
+      cancelled[box] = nil
+      return
+    end
     local gold2 = tonumber(F().db[BudgetKey()]) or 0
     local typed = tonumber((box:GetText() or ""):gsub(",", "."):match("[%d%.]+") or "") or 0
     if typed ~= gold2 then
@@ -1005,6 +1004,7 @@ local function Create(parent)
     end
   end)
   F():Script(f.budget, "OnEscapePressed", function(box)
+    cancelled[box] = true -- (Escape keeps the old value: losing focus would save what was typed)
     box:ClearFocus()
     RealRefresh()
   end)

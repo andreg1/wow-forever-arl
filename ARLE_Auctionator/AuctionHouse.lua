@@ -12,9 +12,12 @@
 -- shows up here by itself.
 --
 -- This entry's own switch is the master: off turns its parts off (and keeps
--- which were on), on turns those back on, or all three the first time. A
--- part turned on from its page turns this on too. Characters that had parts
--- on before this entry existed get it turned on once (OnBind).
+-- which were on), on turns those back on, or all three the first time
+-- (db.partsInit). A part turned on by any route (its page, /arl <part> on,
+-- /arl enable) turns this on too, with that part alone (PartOn): the buy
+-- list's events and ticker are this entry's (Buyer.Enable). A login with the
+-- master on turns nothing on: each part keeps its own switch. Characters that
+-- had parts on before this entry existed get it turned on once (OnBind).
 local ADDON, ns = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
@@ -52,10 +55,21 @@ local function On(id)
   return info and info.enabled and true or false
 end
 
+-- A part came on while this entry is off: this comes on too, without bringing back the parts that were on
+-- before it went off (only the one turned on). Called by SetPart and from each part's OnEnable.
+local function PartOn()
+  if On(F.id) or not F.db then
+    return
+  end
+  F.db.parts = nil
+  F.db.partsInit = true
+  ARLE:SetModuleEnabled(F.id, true)
+end
+
 local function SetPart(id, value)
   ARLE:SetModuleEnabled(id, value)
-  if value and not On(F.id) then
-    ARLE:SetModuleEnabled(F.id, true)
+  if value then
+    PartOn()
   end
 end
 
@@ -115,6 +129,10 @@ F.options[#F.options + 1] = { key = "buyMargin", type = "select", page = "buying
 -- Characters that had parts on before this entry existed: on, once.
 function F:OnBind()
   if self.db.seen then
+    -- (a character whose master is already on has had its first time: from 0.24.3 that's a flag of its own)
+    if self.db.partsInit == nil and self.db.enabled then
+      self.db.partsInit = true
+    end
     return
   end
   self.db.seen = true
@@ -130,14 +148,19 @@ function F:OnEnable()
   if ns.Buyer then
     ns.Buyer.Enable(self)
   end
+  -- db.parts is only set by our OnDisable, so it's here when the player turns this back on; a login with the
+  -- master on, or a part turning it on (PartOn), finds none and puts nothing back.
   local was = self.db.parts
   self.db.parts = nil
+  local first = not self.db.partsInit
+  self.db.partsInit = true
   local any = false
   for _, part in ipairs(PARTS) do
     any = any or On(part.id)
   end
-  if any and not was then
-    return -- (parts already on: nothing to put back)
+  if not was and not (first and not any) then
+    self:Debug("nothing to put back (%s)", first and "parts already on" or "no parts were turned off with it")
+    return
   end
   self:After(0, function()
     for _, part in ipairs(PARTS) do
@@ -184,6 +207,11 @@ function F:ReportDetails()
 end
 
 -- The page for an ARL tab panel (its `settings` key).
-ns.AuctionHouse = { id = F.id }
+ns.AuctionHouse = { id = F.id, PartOn = PartOn }
+for _, part in ipairs(PARTS) do
+  if ARLE.ShowInside then -- (/arl open <part> opens its page here)
+    ARLE:ShowInside(part.id, F.id, part.page)
+  end
+end
 
 ARLE:RegisterModule(F)
