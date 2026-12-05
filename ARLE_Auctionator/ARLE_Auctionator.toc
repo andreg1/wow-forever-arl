@@ -1,27 +1,41 @@
 ## Interface: 16001, 120105, 120107
 ## Title: ARL Extensions: Auctionator
-## Notes: The ARL tab on the auction house: Darkmoon (the Faire's whereabouts, the cheapest Prize Tickets and reputation), Logistics (the cheapest supply camp reputation and Merchant's Favor) and Snipes (auctions below vendor price), a Buy next button for their plans, and one Auction House settings entry.
+## Notes: The ARL tab on the auction house: currencies (Prize Tickets, Merchant's Favor), deals (under vendor price, or well under the usual price) with price history charts, professions (craft profits, recipes, gathering), reputations (the Darkmoon Faire, your supply camp), and a Buy next button for their plans.
 ## Author: aredpanda, andreg1
-## Version: 0.26.0
+## Version: 0.27.0
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions
-## OptionalDeps: Auctionator, ItemTree
+## OptionalDeps: Auctionator, ItemTree, QuestieDB
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: Auctionator
 ## X-ARLE-Group: Auctionator
-## X-ARLE-Features: AuctionHouse, DarkmoonTickets, Logistics, Snipes
+## X-ARLE-Features: AuctionHouse
 ## X-ARLE-Feature-AuctionHouse: title=Auction House; extends=Auctionator; cmd=ah; default=off
-## X-ARLE-Feature-DarkmoonTickets: title=Darkmoon Faire; extends=Auctionator; cmd=dmf; default=off; replaces=Auctionator_DarkmoonTickets; hidden=1
-## X-ARLE-Feature-Logistics: title=Logistics; extends=Auctionator; cmd=logistics; default=off; hidden=1
-## X-ARLE-Feature-Snipes: title=Snipes; extends=Auctionator; cmd=snipes; default=off; hidden=1
 
-ARLTab.lua
-Buyer.lua
-Logistics.lua
-LogisticsCrates.lua
-LogisticsTab.lua
-Snipes.lua
-SnipesTab.lua
-DarkmoonTickets.lua
-DarkmoonTab.lua
+Core\Init.lua
+Core\Util.lua
+Core\Bridges.lua
+Core\Learn.lua
+Core\History.lua
+Core\Prices.lua
+Core\Costs.lua
+Core\Plan.lua
+Core\Buyer.lua
+
+Data\Darkmoon.lua
+Data\Logistics.lua
+Data\Professions.lua
+Data\Deals.lua
+
+UI\Theme.lua
+UI\Widgets.lua
+UI\List.lua
+UI\Tab.lua
+UI\Common.lua
+UI\RepsView.lua
+UI\CoinsView.lua
+UI\ProfessionsView.lua
+UI\Chart.lua
+UI\DealsView.lua
+
 AuctionHouse.lua

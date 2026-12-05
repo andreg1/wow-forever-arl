@@ -1,217 +1,188 @@
--- Auction House: one entry in /arl for the pack's auction house features, the
--- user's request (2026-11-28): one settings page for Darkmoon, Logistics and
--- Snipes, which the ARL tab's cog opens too.
+-- Auction House: the feature's life (the pack's last file). What it does and
+-- how is in Core/Init.lua; this file binds its data, turns it on and off,
+-- says its status, and adds the value lines to item tooltips.
 --
--- The parts stay features of their own (their ids, saved data, commands and
--- error reports unchanged) but are hidden from the /arl list (toc hidden=1,
--- Core/Modules.lua). This entry shows them as pages: each page starts with
--- the part's on/off switch, then the part's own options, passed through with
--- get / set (ARLE:GetOption / ARLE:SetOption on the part, so its
--- OnOptionChanged runs as if set on its own page). Built from the parts'
--- options when this file loads (it's the pack's last), so a new part option
--- shows up here by itself.
---
--- This entry's own switch is the master: off turns its parts off (and keeps
--- which were on), on turns those back on, or all three the first time
--- (db.partsInit). A part turned on by any route (its page, /arl <part> on,
--- /arl enable) turns this on too, with that part alone (PartOn): the buy
--- list's events and ticker are this entry's (Buyer.Enable). A login with the
--- master on turns nothing on: each part keeps its own switch. Characters that
--- had parts on before this entry existed get it turned on once (OnBind).
-local ADDON, ns = ...
+-- Data:
+--   self.db      this character's settings (the options in Core/Init.lua; the
+--                old entry's buyMargin carries over under the same key);
+--   self.char    this character's: the view shown, goals, budgets, sorting,
+--                the recipes read from its trade skill windows;
+--   self.shared  every character's: prices (per realm and side), the price
+--                history, quest counts learned in game, vendor prices seen at
+--                merchants, hidden deals. All in SHARED_ONLY (Core/DB.lua).
+-- The old Darkmoon feature's learned ticket counts and the old Snipes' hidden
+-- items are copied over once.
+local _, ns = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
   return
 end
+local F = ns.F
 
-local PARTS = {
-  { id = "DarkmoonTickets", page = "darkmoon", label = "Darkmoon",
-    notes = "The Darkmoon Faire: where and when, and the cheapest Prize Tickets and reputation." },
-  { id = "Logistics", page = "logistics", label = "Logistics",
-    notes = "Your supply camp: Craftsman's Writs by gold per reputation, Waylaid Crates by gold per Merchant's Favor." },
-  { id = "Snipes", page = "snipes", label = "Snipes",
-    notes = "Auctions selling for less than a vendor pays, from a full scan." },
+local SHARED = { -- the shared tables, by the name the code reads them under (ns.db.<name>)
+  realms = "prices", history = "priceHistory", learned = "learned", vendor = "vendorPrices", hidden = "hiddenDeals",
 }
 
-local F = {
-  id = "AuctionHouse",
-  addon = ADDON,
-  title = "Auction House",
-  group = "Auctionator",
-  extends = "Auctionator",
-  command = "ah",
-  commandHelp = "opens the Auction House settings",
-  description = "The ARL tab on the auction house: Darkmoon (the Faire's tickets and reputation), Logistics (your "
-    .. "supply camp's reputation and Merchant's Favor) and Snipes (auctions below vendor price). Each has its own "
-    .. "page below, with its switch and settings; this switch turns them all off or back on.",
-  pages = {},
-  options = {
-    { type = "info", text = function(def) return def:GetStatus() end },
-  },
-}
-
-local function On(id)
-  local info = ARLE:GetInfo(id)
-  return info and info.enabled and true or false
-end
-
--- A part came on while this entry is off: this comes on too, without bringing back the parts that were on
--- before it went off (only the one turned on). Called by SetPart and from each part's OnEnable.
-local function PartOn()
-  if On(F.id) or not F.db then
+-- The old features' data (ids DarkmoonTickets and Snipes, account wide), copied once.
+local function ImportOld(shared)
+  if shared.importedOld then
     return
   end
-  F.db.parts = nil
-  F.db.partsInit = true
-  ARLE:SetModuleEnabled(F.id, true)
-end
-
-local function SetPart(id, value)
-  ARLE:SetModuleEnabled(id, value)
-  if value then
-    PartOn()
-  end
-end
-
--- One of a part's options, shown on this entry's page and passed through to the part.
-local function Proxy(part, def, opt)
-  local o = {}
-  for k, v in pairs(opt) do
-    if type(v) == "function" and k ~= "get" and k ~= "set" then
-      o[k] = function(_, ...)
-        return v(def, ...)
+  shared.importedOld = true
+  local modules = ARLE.db and ARLE.db.modules
+  local old = type(modules) == "table" and modules.DarkmoonTickets
+  local n = 0
+  if type(old) == "table" and type(old.learned) == "table" then
+    for item, l in pairs(old.learned) do
+      local quest = type(item) == "number" and ns.Darkmoon.QuestFor(item)
+      if quest and type(l) == "table" and tonumber(l.qty) and tonumber(l.tickets) and not ns.db.learned[quest] then
+        ns.db.learned[quest] = { items = { [item] = tonumber(l.qty) }, currency = { [ns.Darkmoon.TICKETS] =
+          tonumber(l.tickets) }, at = 0 }
+        n = n + 1
       end
-    else
-      o[k] = v
     end
   end
-  o.page = part.page
-  o.default = nil
-  if opt.key then
-    o.key = part.id .. ":" .. opt.key
-    o.get = function()
-      return ARLE:GetOption(part.id, opt)
-    end
-    o.set = function(value)
-      ARLE:SetOption(part.id, opt.key, value)
+  local snipes = type(modules) == "table" and modules.Snipes
+  if type(snipes) == "table" and type(snipes.snipeHidden) == "table" then
+    for id, on in pairs(snipes.snipeHidden) do
+      if type(id) == "number" and on then
+        ns.db.hidden[id] = true
+      end
     end
   end
-  return o
+  F:Debug("imported %d learned Darkmoon counts from the old feature", n)
 end
 
-for _, part in ipairs(PARTS) do
-  local def = ARLE.modules[part.id]
-  F.pages[#F.pages + 1] = { key = part.page, label = part.label, notes = part.notes }
-  F.options[#F.options + 1] = { key = part.id .. ":on", type = "boolean", label = "Turn " .. part.label .. " on",
-    page = part.page, cmd = part.page, get = function()
-      return On(part.id)
-    end, set = function(value)
-      SetPart(part.id, value)
-    end }
-  for _, opt in ipairs(def and def.options or {}) do
-    F.options[#F.options + 1] = Proxy(part, def, opt)
-  end
-end
-
--- The buy list (Buyer.lua): its own page.
-local marginValues = {
-  { value = 0, label = "Not a copper more than planned" },
-  { value = 5, label = "Up to 5% more" },
-  { value = 10, label = "Up to 10% more" },
-  { value = 25, label = "Up to 25% more" },
-  { value = 50, label = "Up to 50% more" },
-}
-F.pages[#F.pages + 1] = { key = "buying", label = "Buying",
-  notes = "Buy the plan / Buy all fill a buy list; the Buy next button (or its key) buys it one press at a time." }
-F.options[#F.options + 1] = { key = "buyMargin", type = "select", page = "buying", cmd = "margin",
-  label = "Pay at most this much over the plan's price", values = marginValues, default = 10 }
-
--- Characters that had parts on before this entry existed: on, once.
 function F:OnBind()
-  if self.db.seen then
-    -- (a character whose master is already on has had its first time: from 0.24.3 that's a flag of its own)
-    if self.db.partsInit == nil and self.db.enabled then
-      self.db.partsInit = true
-    end
+  local view = {}
+  for name, key in pairs(SHARED) do
+    self.shared[key] = type(self.shared[key]) == "table" and self.shared[key] or {}
+    view[name] = self.shared[key]
+  end
+  ns.db = view
+  ns.char = ns.Merge(self.char, { view = "coins", sub = {}, goals = {}, budgets = {}, recipes = {}, sort = {} })
+  ImportOld(self.shared)
+end
+
+-------------------------------------------------------------------------------
+-- Item tooltips: the usual price, a Faire turn-in's gold per ticket (registered once a session; quiet while
+-- the feature or its setting is off)
+-------------------------------------------------------------------------------
+
+local tooltipHooked = false
+
+local function OnItemTooltip(tt, data)
+  if not (F._active and ns.Get("tooltip")) or (tt ~= GameTooltip and tt ~= ItemRefTooltip) then
     return
   end
-  self.db.seen = true
-  for _, part in ipairs(PARTS) do
-    if On(part.id) then
-      self.db.enabled = true
-      return
-    end
+  local id = type(data) == "table" and ns.U.Plain(data.id)
+  if type(id) ~= "number" then
+    return
+  end
+  local line = ns.Darkmoon.TooltipLine(id)
+  if line then
+    tt:AddLine(line, 0.82, 0.42, 1)
+  end
+  local trend = ns.History.TooltipLine(id)
+  if trend then
+    tt:AddLine(trend, 0.9, 0.77, 0.35)
   end
 end
+
+local function HookTooltips()
+  if tooltipHooked then
+    return
+  end
+  local TDP = TooltipDataProcessor
+  if TDP and TDP.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    tooltipHooked = true
+    TDP.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+      ns.Call(OnItemTooltip, tt, data)
+    end)
+  end
+end
+
+-------------------------------------------------------------------------------
+-- On and off
+-------------------------------------------------------------------------------
 
 function F:OnEnable()
-  if ns.Buyer then
-    ns.Buyer.Enable(self)
-  end
-  -- db.parts is only set by our OnDisable, so it's here when the player turns this back on; a login with the
-  -- master on, or a part turning it on (PartOn), finds none and puts nothing back.
-  local was = self.db.parts
-  self.db.parts = nil
-  local first = not self.db.partsInit
-  self.db.partsInit = true
-  local any = false
-  for _, part in ipairs(PARTS) do
-    any = any or On(part.id)
-  end
-  if not was and not (first and not any) then
-    self:Debug("nothing to put back (%s)", first and "parts already on" or "no parts were turned off with it")
-    return
-  end
-  self:After(0, function()
-    for _, part in ipairs(PARTS) do
-      if (was == nil or was[part.id]) and not On(part.id) then
-        ARLE:SetModuleEnabled(part.id, true)
-      end
+  ns.ResetTimers() -- (timers from the last time it was on were dropped)
+  ns.ListenAll()
+  HookTooltips()
+  ns.Fire("LOGIN") -- (a new day folded into the price history; Auctionator's update callback, once)
+  ns.Tab.SetActive(true)
+  -- /arl dmf, as before the port: where and when the Faire is (also /arl ah dmf)
+  for _, c in ipairs(self.commands) do
+    if c.name == "dmf" then
+      self:Command({ name = "dmf", help = "where and when the Darkmoon Faire is", fn = function(rest)
+        c.run(self, rest)
+      end })
     end
-  end)
+  end
 end
 
 function F:OnDisable()
-  if ns.Buyer then
-    ns.Buyer.Disable()
-  end
-  local was = {}
-  for _, part in ipairs(PARTS) do
-    if On(part.id) then
-      was[part.id] = true
-      ARLE:SetModuleEnabled(part.id, false)
-    end
-  end
-  self.db.parts = was
+  ns.Buyer.Clear() -- (cancels a quote waiting for its confirm; nothing bought is undone)
+  ns.Prices.Stop()
+  ns.Tab.SetActive(false)
+  ns.ResetTimers()
 end
 
-function F:main()
-  ARLE:Open(F.id)
+function F:OnOptionChanged(key)
+  ns.Fire("SETTING", key)
 end
 
 function F:GetStatus()
-  local words = {}
-  for _, part in ipairs(PARTS) do
-    words[#words + 1] = part.label .. (On(part.id) and " on" or " |cff999999off|r")
+  local busy = ns.Prices.Busy()
+  if busy then
+    local pr = ns.Prices.progress
+    return ("Active · %s: %d / %d"):format(busy, pr.done, math.max(pr.total, pr.done))
   end
-  local buy = ""
-  local B = ns.Buyer
-  if B and B.Active() then
-    buy = " · buy list: " .. (B.NextText())
+  if ns.Buyer.Active() then
+    return "Active · buying: " .. (ns.Buyer.Note() or "press Buy next")
   end
-  return "Active · " .. table.concat(words, ", ") .. buy
+  local s = ns.Prices.Store()
+  local n = 0
+  for _ in pairs(s.t) do
+    n = n + 1
+  end
+  if not ns.Tab.mode then
+    return ("Active · %d prices kept · the ARL tab appears when you open the auction house"):format(n)
+  end
+  return ("Active · %d prices, last search %s"):format(n, s.at > 0 and (ns.U.Ago(time() - s.at) .. " ago") or "never")
 end
 
 function F:ReportDetails()
-  return ns.Buyer and ns.Buyer.Report() or {}
-end
-
--- The page for an ARL tab panel (its `settings` key).
-ns.AuctionHouse = { id = F.id, PartOn = PartOn }
-for _, part in ipairs(PARTS) do
-  if ARLE.ShowInside then -- (/arl open <part> opens its page here)
-    ARLE:ShowInside(part.id, F.id, part.page)
+  local s, h = ns.Prices.Store(), ns.History.Store()
+  local prices, history, learned = 0, 0, 0
+  for _ in pairs(s.t) do
+    prices = prices + 1
   end
+  for _ in pairs(h.l) do
+    history = history + 1
+  end
+  for _ in pairs(ns.db.learned) do
+    learned = learned + 1
+  end
+  local lines = {
+    ("Reads: %s · tab: %s"):format(ns.Bridges.Status(), ns.Tab.mode or "not made yet"),
+    ("Prices: %d for %q, last full scan %s"):format(prices, s.key or "?",
+      s.full > 0 and (ns.U.Ago(time() - s.full) .. " ago") or "never"),
+    ("History: %d items · learned quests: %d · hidden deals: %d"):format(history, learned,
+      (function()
+        local k = 0
+        for _ in pairs(ns.db.hidden) do
+          k = k + 1
+        end
+        return k
+      end)()),
+  }
+  local buy = ns.Buyer.Lines()
+  if #buy > 0 then
+    lines[#lines + 1] = ("Buy list: %d lines · %s"):format(#buy, tostring(ns.Buyer.Note() or "-"))
+  end
+  return lines
 end
 
 ARLE:RegisterModule(F)
