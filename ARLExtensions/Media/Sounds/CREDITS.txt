@@ -1,0 +1,12 @@
+FF VII theme menu sounds (Cursor, Select, Back, Error)
+
+From the "FFVII Menu Sounds" pack by cdills (v1.0), recreated by a friend of
+the guild and included in ARL Extensions with their permission:
+
+  Cursor.ogg  deck_ui_navigation.wav (a little quieter)
+  Select.ogg  deck_ui_default_activation.wav
+  Back.ogg    confirmation_negative.wav
+  Error.ogg   bumper_end.wav
+
+Converted from WAV to Ogg Vorbis for WoW. A player's own files of the same
+names in Interface\AddOns\ARL_Sounds play instead of these.

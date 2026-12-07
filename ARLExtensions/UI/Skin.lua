@@ -22,9 +22,11 @@
 --              Menu sounds (a toggle in Settings and on the /arl window):
 --              a cursor tick when the mouse reaches another control,
 --              confirm on a click, back on closing or switching off, a
---              buzz on a refused click. Our own synthesized sounds
---              (tools/ff7_sounds.py), or the player's files of the same
---              names in Interface\AddOns\ARL_Sounds when there are some.
+--              buzz on a refused click. The sounds are the "FFVII Menu
+--              Sounds" pack by cdills, recreated by a friend of the guild
+--              and included with permission (Media/Sounds/CREDITS.txt);
+--              a player's own files of the same names in
+--              Interface\AddOns\ARL_Sounds play instead.
 --   ellesmere  EllesmereUI's public Skinning API (EllesmereUI.RegisterSkin)
 --   elvui      ElvUI's Skins module (S:HandleButton, frame:SetTemplate, ...)
 --   blizzard   stock templates, no repaint
