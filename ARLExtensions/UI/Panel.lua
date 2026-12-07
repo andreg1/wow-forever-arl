@@ -123,8 +123,14 @@ local function ModuleRow(index)
   row.sel:SetAllPoints()
   row.sel:Hide()
 
+  -- FF VII: the glove points at the chosen row, left of its switch.
+  row.hand = Skin:Pointer(row)
+  if row.hand then
+    row.hand:SetPoint("LEFT", 0, 0)
+    row.hand:Hide()
+  end
   row.check = Check(row, "ARLEListCheck" .. index)
-  row.check:SetPoint("LEFT", 8, 0)
+  row.check:SetPoint("LEFT", row.hand and 24 or 8, 0)
   row.check:SetScript("OnClick", function(self)
     ARLE:SetModuleEnabled(self:GetParent().moduleId, self:GetChecked() and true or false)
   end)
@@ -184,6 +190,11 @@ local function ChildRow(index)
   row.tick = row:CreateTexture(nil, "ARTWORK")
   row.tick:SetSize(8, 1)
   row.tick:SetPoint("LEFT", 20, 0)
+  row.hand = Skin:Pointer(row) -- FF VII: over the branch's tick
+  if row.hand then
+    row.hand:SetPoint("RIGHT", row, "LEFT", 34, 0)
+    row.hand:Hide()
+  end
   row.title = Text(row, "GameFontHighlightSmall")
   row.title:SetPoint("LEFT", 34, 0)
   row.title:SetPoint("RIGHT", -22, 0)
@@ -254,7 +265,7 @@ local function RefreshList(groups)
   end
   local ar, ag, ab = Skin:Accent()
   local y, nh, nr, nc = 0, 0, 0, 0
-  local arl = Skin:Theme() == "arl"
+  local arl = Skin:IsOwn()
   for _, group in ipairs(groups) do
     nh = nh + 1
     local h = GroupHeader(nh)
@@ -304,7 +315,12 @@ local function RefreshList(groups)
       local isSel = info.id == selected and not selectedPage
       row.sel:SetColorTexture(ar, ag, ab, 0.18)
       row.sel:SetShown(isSel)
-      if arl then
+      if row.hand then
+        -- FF VII: only the glove marks it; the text stays white.
+        row.hand:SetShown(isSel)
+        row.sel:Hide()
+        row.selBar:Hide()
+      elseif arl then
         -- ARL: a faint accent fill and a 2px accent bar; the selected title
         -- in the accent.
         row.sel:SetColorTexture(ar, ag, ab, 0.1)
@@ -336,7 +352,7 @@ local function RefreshList(groups)
         local on = selectedPage == page.key
         if not info.enabled then
           child.title:SetTextColor(0.55, 0.55, 0.55)
-        elseif on and arl then
+        elseif on and arl and not child.hand then
           child.title:SetTextColor(ar, ag, ab)
         else
           child.title:SetTextColor(0.85, 0.85, 0.85)
@@ -350,6 +366,12 @@ local function RefreshList(groups)
         child.sel:SetShown(on)
         child.selBar:SetColorTexture(ar, ag, ab, 1)
         child.selBar:SetShown(on and arl)
+        if child.hand then
+          child.hand:SetShown(on)
+          child.tick:SetShown(not on)
+          child.sel:Hide()
+          child.selBar:Hide()
+        end
         child:Show()
         y = y + CHILD_H
       end
@@ -707,7 +729,7 @@ local function DrawField(f, opt, info, def)
   elseif t == "boolean" then
     f.check:Show()
     f.check:SetChecked(value and true or false)
-    if Skin:Theme() == "arl" then
+    if Skin:IsOwn() then
       -- ARL: label left, switch right; the label dims while it's off.
       f.check:ClearAllPoints()
       f.check:SetPoint("RIGHT", -6, 0)
@@ -863,7 +885,7 @@ Dropdown = function(f)
     return f.dropdown
   end
   local ok, dd
-  if Skin:Theme() ~= "arl" then
+  if not Skin:IsOwn() then
     ok, dd = pcall(CreateFrame, "DropdownButton", nil, f, "WowStyle1DropdownTemplate")
   end
   if ok and dd and dd.SetupMenu then
@@ -1192,13 +1214,20 @@ function ARLE:CreatePanel()
     ARLE:RefreshUI()
   end)
 
-  local title = Text(main, main.arl and "GameFontNormal" or "GameFontNormalLarge")
+  local title = Text(main.titleBox or main, main.arl and "GameFontNormal" or "GameFontNormalLarge")
   if main.arl then
-    title:SetPoint("LEFT", main, "TOPLEFT", 12, -Skin.TITLE_H / 2 - 1) -- in the title band
+    title:SetPoint("LEFT", main, "TOPLEFT", main.titleX or 12, -Skin.TITLE_H / 2 - 1) -- in the title band
+    if Skin:TitleColor() then
+      title:SetTextColor(Skin:TitleColor())
+    end
   else
     title:SetPoint("TOPLEFT", 16, main.stock and -6 or -14)
   end
   title:SetText(self.title .. (self.version and ("  |cff888888v" .. self.version .. "|r") or ""))
+  if main.titleBox then
+    -- FF VII: the title's own window, just wide enough
+    main.titleBox:SetWidth(math.floor(main.titleX - 6 + title:GetStringWidth() + 14))
+  end
   if main.stock and main.TitleText then
     main.TitleText:SetText("")
   end

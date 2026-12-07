@@ -6,9 +6,28 @@
 --              colour) accent and the UI addon's font. Modelled on the look
 --              of Forever Leveling BiS's Modern theme; our own code, drawn
 --              with the game's plain white texture only.
+--   ff7        "FF VII": our take on Final Fantasy VII's menus, from the
+--              original game and materia-ui.com (a React library whose CSS
+--              gave the colours; none of its code or art is used). Blue
+--              windows lit from the top left in the game's own default
+--              window colours (blue 176 / 128 / 80 / 32 at the corners, the
+--              Config menu's values), a silver bevel with rounded corners,
+--              set on black like the game's menu screens: the /arl window is
+--              a black backdrop, its title, list and details each their own
+--              blue window. The pointing glove marks the chosen row and the
+--              button under the mouse; text boxes are underlined in dashes
+--              like the name entry; cyan labels, white text with a hard
+--              shadow in Reactor7 (FF VII's menu font). Your class colour
+--              is in the materia: the switches' orbs, the orb in the title.
 --   ellesmere  EllesmereUI's public Skinning API (EllesmereUI.RegisterSkin)
 --   elvui      ElvUI's Skins module (S:HandleButton, frame:SetTemplate, ...)
 --   blizzard   stock templates, no repaint
+--
+-- arl and ff7 are "our own" themes (Skin:IsOwn()): one renderer, the
+-- palette decides (PALETTES below; Skin.ARL is the one in use, its fields
+-- swapped in place once the theme is known, so readers keep their table).
+-- The FF VII art is ours too: Media/Materia.tga (materia, glove) and
+-- Media/Dash.tga, drawn by tools/materia_tga.py.
 --
 -- "auto" picks ElvUI, then EllesmereUI, then Blizzard. Settings and
 -- /arl theme pick one. Every adapter call is protected: a theme API changing
@@ -44,17 +63,129 @@ end
 -------------------------------------------------------------------------------
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
-local ARL = {
-  window = { 0.06, 0.06, 0.08, 0.95 }, -- windows
-  box = { 0.09, 0.09, 0.11, 1 },       -- panes inside a window
-  surface = { 0.14, 0.14, 0.17, 1 },   -- buttons, switch tracks
-  field = { 0.12, 0.12, 0.14, 1 },     -- text boxes, dropdowns
-  border = { 0.25, 0.25, 0.25, 1 },
-  dim = { 0.6, 0.6, 0.6 },
-  gold = { 1, 0.82, 0 },
+local MATERIA = "Interface\\AddOns\\ARLExtensions\\Media\\Materia"
+local DASH = "Interface\\AddOns\\ARLExtensions\\Media\\Dash"
+-- Reactor7 by Caveras / Cliff Modes (FF VII's menu font), CC BY-NC-SA 3.0:
+-- not ARL's MIT, see Media/Fonts/Reactor7-LICENSE.txt. Its capitals are half
+-- an em tall, so it's set larger than the game font it replaces.
+local REACTOR7 = "Interface\\AddOns\\ARLExtensions\\Media\\Fonts\\Reactor7.ttf"
+local REACTOR7_SCALE = 1.3
+
+-- A palette entry: { r, g, b, a } plus optional
+--   corners = { tl, tr, bl, br } a four-corner gradient instead of the flat
+--                                colour (tl - tr must equal bl - br: it's
+--                                drawn as a vertical gradient plus an added
+--                                horizontal one, which is then exact)
+--   edge = { r, g, b, a }        its 1px border (else palette.border)
+--   bevel = { { rgba, main = true }, ... }  1px rings from the outside in
+--                                (main: the ring a focus or state recolours)
+--   round = true                 rounded corners (3 px)
+--   underline = { r, g, b }      no border, a dashed line along the bottom
+local PALETTES = {
+  arl = {
+    window = { 0.06, 0.06, 0.08, 0.95 }, -- windows
+    box = { 0.09, 0.09, 0.11, 1 },       -- panes inside a window
+    surface = { 0.14, 0.14, 0.17, 1 },   -- buttons, switch tracks
+    field = { 0.12, 0.12, 0.14, 1 },     -- text boxes, dropdowns
+    border = { 0.25, 0.25, 0.25, 1 },
+    dim = { 0.6, 0.6, 0.6 },
+    gold = { 1, 0.82, 0 },
+    -- the Auction House tab's extra steps
+    deep = { 0.035, 0.035, 0.045 },
+    raised = { 0.18, 0.18, 0.21 },
+    thumb = { 0.26, 0.26, 0.29 },
+    text = { 0.92, 0.93, 0.95 },
+  },
 }
+
+do
+  -- FF VII's windows: the game's default window colours (Config > Window
+  -- Color: blue 176 top left, 128 top right, 80 bottom left, 32 bottom
+  -- right, also materia-ui's #0000b0 / navy / #000050 / #000020), and its
+  -- frame, outside in: #101016 / #eceef2 / #989aa8 / #44466c.
+  local function rgb(hex)
+    return { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 }
+  end
+  local DARK, LIGHT, MID, INNER = rgb("101016"), rgb("eceef2"), rgb("989aa8"), rgb("44466c")
+  local function ring(c, main)
+    return { c[1], c[2], c[3], 1, main = main }
+  end
+  local CORNERS = { tl = rgb("0000b0"), tr = rgb("000080"), bl = rgb("000050"), br = rgb("000020") }
+  local window = { 0, 0, 0.41, 0.97, corners = CORNERS, round = true,
+    bevel = { ring(DARK), ring(LIGHT, true), ring(MID), ring(INNER) } }
+  PALETTES.ff7 = {
+    window = window,
+    box = window,                           -- panes are windows of their own
+    ground = { 0, 0, 0, 0.92, edge = { 0.16, 0.16, 0.22, 1 } }, -- the menu screen's black
+    surface = { 0, 0, 0.41, 1, corners = CORNERS, round = true,
+      bevel = { ring(DARK), ring(LIGHT, true) } },
+    field = { 0, 0, 0.06, 0.35, underline = rgb("6462c4") }, -- the name entry's dashes
+    groove = { 0.008, 0.008, 0.1, 0.9, edge = ring(INNER) },
+    border = { MID[1], MID[2], MID[3], 1 },
+    dim = { 0.62, 0.64, 0.75 },
+    gold = { 1, 0.82, 0 },
+    accent = rgb("38c8e8"),                 -- the labels' cyan (LV, HP, MP)
+    focus = rgb("9e9cf8"),
+    title = rgb("f0f0f4"),
+    hover = 0.1,
+    inset = 4,
+    shadow = 1.5,
+    materia = true,
+    pointer = true,
+    rule = "ff7",
+    font = REACTOR7,
+    fontScale = REACTOR7_SCALE,
+    deep = { 0, 0, 0.09 },
+    raised = { 0, 0, 0.5 },
+    thumb = rgb("c6c8d4"),
+    track = rgb("24244e"),
+    text = rgb("f0f0f4"),
+  }
+end
+
+local ARL = {}
+for k, v in pairs(PALETTES.arl) do
+  ARL[k] = v
+end
 Skin.ARL = ARL
 Skin.TITLE_H = 30 -- the ARL window's title band
+
+local OWN = { arl = true, ff7 = true }
+local LABELS = { arl = "ARL", ff7 = "FF VII", ellesmere = "EllesmereUI", elvui = "ElvUI", blizzard = "Blizzard" }
+
+-- The saved theme; a build tried before 0.28.0 had "ff7b" (FF VII (2)).
+local function Wanted()
+  local want = ARLE.db and ARLE.db.theme
+  if want == "ff7b" then
+    ARLE.db.theme = "ff7"
+    want = "ff7"
+  end
+  return want
+end
+
+-- Puts the chosen own theme's palette into Skin.ARL, once. Needs only the
+-- saved setting, so a pack may call it at load (the Auction House tab reads
+-- the palette then).
+function Skin:UsePalette()
+  if self.palette then
+    return self.palette
+  end
+  if not ARLE.db then
+    return "arl"
+  end
+  local want = Wanted()
+  local name = (want and PALETTES[want]) and want or "arl"
+  self.palette = name
+  if name ~= "arl" then
+    for k in pairs(ARL) do
+      ARL[k] = nil
+    end
+    for k, v in pairs(PALETTES[name]) do
+      ARL[k] = v
+    end
+  end
+  return name
+end
 
 -- The theme in use this session, latched on first ask (skins cannot be undone
 -- without a reload anyway).
@@ -62,11 +193,12 @@ function Skin:Theme()
   if self.theme then
     return self.theme
   end
-  local want = (ARLE.db and ARLE.db.theme) or "arl"
+  local want = Wanted() or "arl"
   self.requested = want
   local theme = "blizzard"
-  if want == "arl" then
-    theme = "arl"
+  if OWN[want] then
+    theme = want
+    self:UsePalette()
   elseif want == "elvui" or (want == "auto" and ElvUISkins()) then
     theme = ElvUISkins() and "elvui" or "blizzard"
   end
@@ -78,8 +210,17 @@ function Skin:Theme()
 end
 
 function Skin:ThemeLabel()
-  local names = { arl = "ARL", ellesmere = "EllesmereUI", elvui = "ElvUI", blizzard = "Blizzard" }
-  return names[self:Theme()]
+  return LABELS[self:Theme()]
+end
+
+-- One of ARL's own themes (arl, ff7): drawn by this file's renderer.
+function Skin:IsOwn()
+  return OWN[self:Theme()] or false
+end
+
+-- How far inside a window's edge its frame ends (the FF VII bevel is wider).
+function Skin:Inset()
+  return self:IsOwn() and ARL.inset or 1
 end
 
 local function Try(fn, ...)
@@ -90,49 +231,165 @@ local function Try(fn, ...)
   return ok
 end
 
--- The accent: gold, or the player's class colour (Settings: Accent colour).
+-- The player's class colour (the FF VII themes' materia), else gold.
+local function ClassColor()
+  local _, class = UnitClass("player")
+  local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+  if c then
+    return c.r, c.g, c.b
+  end
+  return ARL.gold[1], ARL.gold[2], ARL.gold[3]
+end
+Skin.ClassColor = ClassColor
+
+-- The accent: the palette's own (FF VII's cyan), else gold or the player's
+-- class colour (Settings: Accent colour).
 local function ArlAccent()
+  if ARL.accent then
+    return ARL.accent[1], ARL.accent[2], ARL.accent[3]
+  end
   if ARLE.db and ARLE.db.accent == "class" then
-    local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[select(2, UnitClass("player"))]
-    if c then
-      return c.r, c.g, c.b
-    end
+    return ClassColor()
   end
   return ARL.gold[1], ARL.gold[2], ARL.gold[3]
 end
 
--- A flat fill with a 1px border, drawn on the frame itself (no template
--- needed). Returns the fill; frame.arlEdges holds the four edges.
-local function Flat(frame, color, layer)
-  local bg = frame:CreateTexture(nil, layer or "BACKGROUND", nil, -7)
-  bg:SetAllPoints()
-  bg:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
-  local edges = {}
-  local function Edge(p1, p2, w, h)
-    local t = frame:CreateTexture(nil, layer or "BACKGROUND", nil, -6)
-    t:SetPoint(p1)
-    t:SetPoint(p2)
-    if w then
-      t:SetWidth(w)
-    else
-      t:SetHeight(h)
-    end
-    t:SetColorTexture(ARL.border[1], ARL.border[2], ARL.border[3], 1)
-    edges[#edges + 1] = t
+-- Paints a texture with a palette entry: its gradient (top / bottom) or its
+-- flat colour. SetGradient takes colour objects on this client; older ones
+-- had SetGradientAlpha; else the flat colour.
+local function Gradient(tex, orient, from, to)
+  tex:SetColorTexture(1, 1, 1, 1)
+  if CreateColor and tex.SetGradient and pcall(tex.SetGradient, tex, orient,
+      CreateColor(from[1], from[2], from[3], from[4] or 1), CreateColor(to[1], to[2], to[3], to[4] or 1)) then
+    return
   end
-  Edge("TOPLEFT", "TOPRIGHT", nil, 1)
-  Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
-  Edge("TOPLEFT", "BOTTOMLEFT", 1, nil)
-  Edge("TOPRIGHT", "BOTTOMRIGHT", 1, nil)
-  frame.arlBg, frame.arlEdges = bg, edges
+  if tex.SetGradientAlpha and pcall(tex.SetGradientAlpha, tex, orient, from[1], from[2], from[3], from[4] or 1,
+      to[1], to[2], to[3], to[4] or 1) then
+    return
+  end
+  tex:SetColorTexture((from[1] + to[1]) / 2, (from[2] + to[2]) / 2, (from[3] + to[3]) / 2,
+    ((from[4] or 1) + (to[4] or 1)) / 2)
+end
+
+local function Fill(tex, color)
+  local a = color[4] or 1
+  local c = color.corners
+  if c then
+    -- the right-hand column; Flat adds the left's extra light on top
+    Gradient(tex, "VERTICAL", { c.br[1], c.br[2], c.br[3], a }, { c.tr[1], c.tr[2], c.tr[3], a })
+  else
+    tex:SetColorTexture(color[1], color[2], color[3], a)
+  end
+end
+Skin.Fill = Fill
+
+-- Rounded corners: how far each ring (outside in) stops short of the
+-- corner, and the single pixels that bend it round ({ ring, x, y } from the
+-- corner).
+local ROUND_CUT = { 3, 2, 1, 0 }
+local ROUND_DOTS = { { 1, 1, 1 }, { 1, 2, 1 }, { 1, 1, 2 }, { 2, 2, 2 } }
+local CORNER_SIGNS = { TOPLEFT = { 1, -1 }, TOPRIGHT = { -1, -1 }, BOTTOMLEFT = { 1, 1 }, BOTTOMRIGHT = { -1, 1 } }
+
+-- A frame's fill with its border, drawn on the frame itself (no template
+-- needed), from a palette entry (see PALETTES). Returns the fill;
+-- frame.arlEdges holds the edges a state recolours (frame.arlRest: their
+-- colour at rest).
+local function Flat(frame, color, layer)
+  layer = layer or "BACKGROUND"
+  local round = color.round
+  local bg = frame:CreateTexture(nil, layer, nil, -8)
+  bg:SetPoint("TOPLEFT", round and 1 or 0, round and -1 or 0)
+  bg:SetPoint("BOTTOMRIGHT", round and -1 or 0, round and 1 or 0)
+  Fill(bg, color)
+  local c = color.corners
+  if c then
+    -- The left column is lighter by the same amount top and bottom (the
+    -- game's 176 - 128 = 80 - 32): added on, it gives the exact blend.
+    local add = frame:CreateTexture(nil, layer, nil, -7)
+    add:SetAllPoints(bg)
+    Gradient(add, "HORIZONTAL", { c.tl[1] - c.tr[1], c.tl[2] - c.tr[2], c.tl[3] - c.tr[3], color[4] or 1 },
+      { 0, 0, 0, color[4] or 1 })
+    add:SetBlendMode("ADD")
+  end
+
+  if color.underline then
+    -- The name entry's dashes along the bottom; no other border.
+    local u = color.underline
+    local t = frame:CreateTexture(nil, layer, nil, -6)
+    t:SetPoint("BOTTOMLEFT")
+    t:SetPoint("BOTTOMRIGHT")
+    t:SetHeight(2)
+    if pcall(t.SetTexture, t, DASH, "REPEAT", "REPEAT") then
+      t:SetHorizTile(true)
+    else
+      t:SetTexture(WHITE)
+    end
+    t:SetVertexColor(u[1], u[2], u[3], 1)
+    t.arlTex = true
+    frame.arlBg, frame.arlEdges, frame.arlRest = bg, { t }, { u[1], u[2], u[3], 1 }
+    return bg
+  end
+
+  local rings = color.bevel or { color.edge or ARL.border }
+  local main
+  for i, rgba in ipairs(rings) do
+    local inset = i - 1
+    local cut = round and ROUND_CUT[i] or 0
+    local ring = {}
+    local function Edge(p1, x1, y1, p2, x2, y2, w, h)
+      local t = frame:CreateTexture(nil, layer, nil, math.min(7, -7 + i))
+      t:SetPoint(p1, x1, y1)
+      t:SetPoint(p2, x2, y2)
+      if w then
+        t:SetWidth(w)
+      else
+        t:SetHeight(h)
+      end
+      t:SetColorTexture(rgba[1], rgba[2], rgba[3], rgba[4] or 1)
+      ring[#ring + 1] = t
+    end
+    local a, e = inset, inset + cut
+    Edge("TOPLEFT", e, -a, "TOPRIGHT", -e, -a, nil, 1)
+    Edge("BOTTOMLEFT", e, a, "BOTTOMRIGHT", -e, a, nil, 1)
+    Edge("TOPLEFT", a, -e, "BOTTOMLEFT", a, e, 1, nil)
+    Edge("TOPRIGHT", -a, -e, "BOTTOMRIGHT", -a, e, 1, nil)
+    if round then
+      for _, dot in ipairs(ROUND_DOTS) do
+        if dot[1] == i then
+          for point, sign in pairs(CORNER_SIGNS) do
+            local d = frame:CreateTexture(nil, layer, nil, math.min(7, -7 + i))
+            d:SetSize(1, 1)
+            d:SetPoint(point, sign[1] * dot[2], sign[2] * dot[3])
+            d:SetColorTexture(rgba[1], rgba[2], rgba[3], rgba[4] or 1)
+            ring[#ring + 1] = d
+          end
+        end
+      end
+    end
+    if rgba.main or #rings == 1 then
+      main = { ring = ring, rgba = rgba }
+    end
+  end
+  main = main or {}
+  frame.arlBg, frame.arlEdges, frame.arlRest = bg, main.ring or {}, main.rgba
   return bg
 end
 Skin.Flat = Flat
 
 local function SetEdges(frame, r, g, b, a)
   for _, t in ipairs(frame.arlEdges or {}) do
-    t:SetColorTexture(r, g, b, a or 1)
+    if t.arlTex then
+      t:SetVertexColor(r, g, b, a or 1)
+    else
+      t:SetColorTexture(r, g, b, a or 1)
+    end
   end
+end
+
+-- The edges back to their colour at rest.
+local function RestEdges(frame)
+  local c = frame.arlRest or ARL.border
+  SetEdges(frame, c[1], c[2], c[3], c[4] or 1)
 end
 
 -- Hides a template's own art (Blizzard buttons, input boxes, dropdowns):
@@ -155,8 +412,74 @@ end
 local function Hover(frame)
   local hl = frame:CreateTexture(nil, "HIGHLIGHT")
   hl:SetAllPoints()
-  hl:SetColorTexture(1, 1, 1, 0.08)
+  hl:SetColorTexture(1, 1, 1, ARL.hover or 0.08)
   return hl
+end
+
+-- A materia in its slot (Media/Materia.tga, our own art): orb:SetLit(true)
+-- shows the orb in your class colour, false the empty slot. Mouse-transparent.
+function Skin:Materia(parent, size)
+  local m = CreateFrame("Frame", nil, parent)
+  m:SetSize(size, size)
+  m:EnableMouse(false)
+  local function Cell(i, layer, sub, scale)
+    local t = m:CreateTexture(nil, layer, nil, sub)
+    t:SetTexture(MATERIA)
+    t:SetTexCoord(i / 8, (i + 1) / 8, 0, 1)
+    t:SetSize(size * (scale or 1), size * (scale or 1))
+    t:SetPoint("CENTER")
+    return t
+  end
+  m.glow = Cell(3, "BACKGROUND", 0, 1.6)
+  m.slot = Cell(2, "ARTWORK", 0)
+  m.orb = Cell(0, "ARTWORK", 1)
+  m.shine = Cell(1, "ARTWORK", 2)
+  function m:SetLit(on)
+    local r, g, b = ClassColor()
+    self.orb:SetVertexColor(r, g, b)
+    self.glow:SetVertexColor(r, g, b, 0.35)
+    self.orb:SetShown(on)
+    self.shine:SetShown(on)
+    self.glow:SetShown(on)
+  end
+  m:SetLit(false)
+  return m
+end
+
+-- FF VII's pointing glove (Media/Materia.tga cell 4, our own pixels), 24 x 14,
+-- pointing right: anchor its RIGHT where it points. Nil outside FF VII.
+function Skin:Pointer(parent, layer)
+  if not (self:IsOwn() and ARL.pointer) then
+    return nil
+  end
+  local t = parent:CreateTexture(nil, layer or "OVERLAY", nil, 7)
+  t:SetTexture(MATERIA)
+  t:SetTexCoord(4 / 8, 4 / 8 + 24 / 256, 0, 14 / 32)
+  t:SetSize(24, 14)
+  return t
+end
+
+-- A divider under a title: FF VII's (dark, silver, navy; 3 px) or a faint
+-- 1px line. Anchor it with SetPoint like a texture.
+function Skin:Divider(parent, alpha)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetHeight(1)
+  f:EnableMouse(false)
+  if self:IsOwn() and ARL.rule == "ff7" then
+    f:SetHeight(3)
+    for i, c in ipairs({ { 0.094, 0.094, 0.157 }, { 0.91, 0.91, 0.933 }, { 0.212, 0.22, 0.384 } }) do
+      local t = f:CreateTexture(nil, "ARTWORK")
+      t:SetPoint("TOPLEFT", 0, -(i - 1))
+      t:SetPoint("TOPRIGHT", 0, -(i - 1))
+      t:SetHeight(1)
+      t:SetColorTexture(c[1], c[2], c[3], 1)
+    end
+  else
+    local t = f:CreateTexture(nil, "ARTWORK")
+    t:SetAllPoints()
+    t:SetColorTexture(1, 1, 1, alpha or 0.08)
+  end
+  return f
 end
 
 -------------------------------------------------------------------------------
@@ -180,7 +503,23 @@ function Skin:CreateWindow(name, parent)
     frame = ok and made or CreateFrame("Frame", name, parent)
   end
 
-  if theme == "arl" then
+  if OWN[theme] and ARL.ground then
+    -- FF VII: a black menu screen; the title gets a blue window of its own
+    -- (frame.titleBox: put the title's text in it and size it to fit), the
+    -- panes are windows too (Skin:Panel).
+    Flat(frame, ARL.ground)
+    local tb = CreateFrame("Frame", nil, frame)
+    tb:SetPoint("TOPLEFT", 6, -5)
+    tb:SetHeight(self.TITLE_H - 6)
+    tb:SetWidth(240)
+    Flat(tb, ARL.window)
+    local orb = self:Materia(tb, 16)
+    orb:SetPoint("CENTER", tb, "LEFT", 14, 0)
+    orb:SetLit(true) -- your class colour
+    frame.titleBox = tb
+    frame.titleX = 6 + 26
+    frame.arl = true
+  elseif OWN[theme] then
     Flat(frame, ARL.window)
     -- Title band: a darker strip with a faint rule under it.
     local band = frame:CreateTexture(nil, "BORDER")
@@ -221,7 +560,7 @@ function Skin:CreateTooltipWindow(name, parent)
     frame = CreateFrame("Frame", name, parent)
   end
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Flat(frame, ARL.window)
   elseif theme == "ellesmere" then
     Try(euiS.Panel, frame)
@@ -247,7 +586,7 @@ end
 -- A sub-panel (list pane, details pane).
 function Skin:Panel(frame)
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Flat(frame, ARL.box)
   elseif theme == "ellesmere" then
     Try(euiS.Panel, frame, { inset = true })
@@ -268,7 +607,7 @@ end
 
 function Skin:Button(button)
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Try(function()
       StripArt(button)
       for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture", "GetDisabledTexture" }) do
@@ -279,6 +618,11 @@ function Skin:Button(button)
       end
       Flat(button, ARL.surface, "BACKGROUND")
       Hover(button)
+      -- FF VII: the glove points at the button under the mouse.
+      local hand = self:Pointer(button, "HIGHLIGHT")
+      if hand then
+        hand:SetPoint("RIGHT", button, "LEFT", 7, -1) -- over its own edge, less over a neighbour
+      end
       local fs = button:GetFontString()
       if fs and GameFontHighlightSmall then
         fs:SetFontObject(GameFontHighlightSmall)
@@ -302,7 +646,8 @@ function Skin:Button(button)
 end
 
 -- ARL: the check box becomes an on/off switch: a small flat track, a square
--- knob left (off) or right in the accent (on).
+-- knob left (off) or right in the accent (on). The FF VII themes slide a
+-- materia instead.
 local function Switch(check)
   StripArt(check)
   for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture",
@@ -311,6 +656,40 @@ local function Switch(check)
     if t then
       t:SetAlpha(0)
     end
+  end
+  if ARL.materia then
+    -- FF VII: a groove with a materia slot that slides right and fills
+    -- with an orb in your class colour.
+    check:SetSize(34, 18)
+    local track = CreateFrame("Frame", nil, check)
+    track:SetSize(28, 8)
+    track:SetPoint("CENTER")
+    track:EnableMouse(false)
+    local fill = Flat(track, ARL.groove, "ARTWORK")
+    local orb = Skin:Materia(track, 16)
+    local function Update()
+      local on = check:GetChecked() and true or false
+      orb:ClearAllPoints()
+      orb:SetLit(on)
+      if on then
+        local r, g, b = ClassColor()
+        local c = ARL.groove
+        fill:SetColorTexture(c[1] + (r - c[1]) * 0.22, c[2] + (g - c[2]) * 0.22, c[3] + (b - c[3]) * 0.22, 1)
+        SetEdges(track, r, g, b, 0.6)
+        orb:SetPoint("CENTER", track, "RIGHT", -3, 0)
+      else
+        Fill(fill, ARL.groove)
+        RestEdges(track)
+        orb:SetPoint("CENTER", track, "LEFT", 3, 0)
+      end
+      track:SetAlpha(check:IsEnabled() and 1 or 0.45)
+    end
+    hooksecurefunc(check, "SetChecked", Update)
+    hooksecurefunc(check, "SetEnabled", Update)
+    check:HookScript("OnClick", Update)
+    check.arlSwitch = Update
+    Update()
+    return
   end
   check:SetSize(30, 16)
   local track = CreateFrame("Frame", nil, check)
@@ -346,7 +725,7 @@ end
 
 function Skin:Check(check)
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Try(Switch, check)
   elseif theme == "ellesmere" then
     Try(euiS.Checkbox, check)
@@ -359,7 +738,7 @@ end
 -- A close button for a window: ARL's flat square with a grey cross that takes
 -- the accent on hover; otherwise the stock one, themed.
 function Skin:CloseButton(parent, onClick)
-  if self:Theme() ~= "arl" then
+  if not self:IsOwn() then
     local b = CreateFrame("Button", nil, parent, "UIPanelCloseButton")
     b:SetPoint("TOPRIGHT", -4, -4)
     self:Close(b)
@@ -389,7 +768,11 @@ function Skin:CloseButton(parent, onClick)
     end
   end
   b:SetScript("OnEnter", function()
-    Tint(ArlAccent())
+    if ARL.materia then
+      Tint(ClassColor())
+    else
+      Tint(ArlAccent())
+    end
   end)
   b:SetScript("OnLeave", function()
     Tint(0.75, 0.75, 0.75)
@@ -412,7 +795,7 @@ end
 
 function Skin:EditBox(box)
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Try(function()
       StripArt(box)
       Flat(box, ARL.field)
@@ -421,12 +804,14 @@ function Skin:EditBox(box)
       end
       -- Its border takes the accent while typing.
       box:HookScript("OnEditFocusGained", function(self)
-        local r, g, b = ArlAccent()
-        SetEdges(self, r, g, b, 0.9)
+        if ARL.focus then
+          SetEdges(self, ARL.focus[1], ARL.focus[2], ARL.focus[3], 1)
+        else
+          local r, g, b = ArlAccent()
+          SetEdges(self, r, g, b, 0.9)
+        end
       end)
-      box:HookScript("OnEditFocusLost", function(self)
-        SetEdges(self, ARL.border[1], ARL.border[2], ARL.border[3], 1)
-      end)
+      box:HookScript("OnEditFocusLost", RestEdges)
       if GameFontHighlightSmall then
         box:SetFontObject(GameFontHighlightSmall)
       end
@@ -453,8 +838,19 @@ local function SlimBar(bar)
   end
   if thumb then
     thumb:SetTexture(WHITE)
-    thumb:SetVertexColor(1, 1, 1, 0.25)
-    thumb:SetWidth(4)
+    if ARL.track then
+      -- FF VII: a silver thumb, lit from the left, in a navy track
+      Gradient(thumb, "HORIZONTAL", { 0.886, 0.894, 0.925, 1 }, { 0.549, 0.557, 0.62, 1 })
+      thumb:SetWidth(6)
+      local track = bar:CreateTexture(nil, "BACKGROUND")
+      track:SetPoint("TOP", 0, 0)
+      track:SetPoint("BOTTOM", 0, 0)
+      track:SetWidth(8)
+      track:SetColorTexture(ARL.track[1], ARL.track[2], ARL.track[3], 0.85)
+    else
+      thumb:SetVertexColor(1, 1, 1, 0.25)
+      thumb:SetWidth(4)
+    end
   end
 end
 
@@ -464,7 +860,7 @@ function Skin:ScrollBar(scrollFrame)
     return
   end
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Try(SlimBar, bar)
   elseif theme == "ellesmere" then
     Try(euiS.ScrollBar, bar)
@@ -476,10 +872,11 @@ end
 
 function Skin:Dropdown(dropdown)
   local theme = self:Theme()
-  if theme == "arl" then
-    -- ARL dropdowns are flat buttons (UI.lua); their face is a field.
-    if dropdown.arlBg then
-      dropdown.arlBg:SetColorTexture(ARL.field[1], ARL.field[2], ARL.field[3], 1)
+  if OWN[theme] then
+    -- ARL dropdowns are flat buttons (UI.lua); their face is a field
+    -- (FF VII keeps the button's window: its fields are only underlined).
+    if dropdown.arlBg and not ARL.field.underline then
+      Fill(dropdown.arlBg, ARL.field)
     end
   elseif theme == "ellesmere" then
     Try(euiS.Dropdown, dropdown)
@@ -501,11 +898,27 @@ local function UIFontPath()
   return E and E.media and E.media.normFont
 end
 
+-- The palette's own font (FF VII's Reactor7) on a FontString or Font object
+-- in place of a game font of `size`. False when there is none or the client
+-- can't read the file (a new file needs a client restart), so the caller
+-- keeps its own.
+function Skin:SetPaletteFont(fs, size, flags)
+  if not (ARL.font and size) then
+    return false
+  end
+  local ok, set = pcall(fs.SetFont, fs, ARL.font, math.floor(size * (ARL.fontScale or 1) + 0.5), flags or "")
+  if not ok or set == false then
+    return false
+  end
+  local file = fs:GetFont()
+  return type(file) == "string" and file:lower():find("reactor7", 1, true) ~= nil
+end
+
 -- Re-fonts a FontString to the theme's UI font. ARL: the UI addon's font if
 -- one is loaded, one point smaller than the game's (the rows are compact).
 function Skin:Font(fs)
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     Try(function()
       if fs.arlFont then
         return
@@ -513,7 +926,14 @@ function Skin:Font(fs)
       fs.arlFont = true
       local path, size, flags = fs:GetFont()
       if size then
-        fs:SetFont(UIFontPath() or path, size - 1, flags or "")
+        if not (ARL.font and Skin:SetPaletteFont(fs, size, flags)) then
+          fs:SetFont(UIFontPath() or path, size - 1, flags or "")
+        end
+      end
+      if ARL.shadow then
+        -- FF VII's hard black drop shadow
+        fs:SetShadowColor(0, 0, 0, 1)
+        fs:SetShadowOffset(ARL.shadow, -ARL.shadow)
       end
     end)
   elseif theme == "ellesmere" then
@@ -530,7 +950,7 @@ end
 -- Accent color for group headers and the selected row.
 function Skin:Accent()
   local theme = self:Theme()
-  if theme == "arl" then
+  if OWN[theme] then
     return ArlAccent()
   elseif theme == "ellesmere" then
     local ok, r, g, b = pcall(euiS.GetAccentColor)
@@ -547,9 +967,16 @@ function Skin:Accent()
   return 1, 0.82, 0
 end
 
+-- The main window's title colour, or nil for the font's own (gold).
+function Skin:TitleColor()
+  if self:IsOwn() and ARL.title then
+    return ARL.title[1], ARL.title[2], ARL.title[3]
+  end
+end
+
 -- Text colour of a label that isn't selected: ARL's grey, else white.
 function Skin:Dim()
-  if self:Theme() == "arl" then
+  if self:IsOwn() then
     return ARL.dim[1], ARL.dim[2], ARL.dim[3]
   end
   return 1, 1, 1

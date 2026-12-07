@@ -9,6 +9,7 @@ local _, ns = ...
 local T = {}
 ns.Theme = T
 local ARL = ns.ARLE.Skin.ARL
+ns.ARLE.Skin:UsePalette() -- the theme's palette (ARL or FF VII) before it's read
 
 T.GOLD = { 1, 0.82, 0 }
 T.TITLE = { 0.91, 0.77, 0.35 }
@@ -17,12 +18,12 @@ T.CARD = { 1, 1, 1, 0.035 }
 T.BOX = { ARL.box[1], ARL.box[2], ARL.box[3] }
 T.SURFACE = { ARL.surface[1], ARL.surface[2], ARL.surface[3] }
 T.FIELD = { ARL.field[1], ARL.field[2], ARL.field[3] }
-T.TRACK = { 0.035, 0.035, 0.045 }
-T.RAISED = { 0.18, 0.18, 0.21 }
+T.TRACK = { ARL.deep[1], ARL.deep[2], ARL.deep[3] }
+T.RAISED = { ARL.raised[1], ARL.raised[2], ARL.raised[3] }
 T.BORDER = { ARL.border[1], ARL.border[2], ARL.border[3] }
-T.THUMB = { 0.26, 0.26, 0.29 }
+T.THUMB = { ARL.thumb[1], ARL.thumb[2], ARL.thumb[3] }
 T.DIM = { ARL.dim[1], ARL.dim[2], ARL.dim[3] }
-T.TEXT = { 0.92, 0.93, 0.95 }
+T.TEXT = { ARL.text[1], ARL.text[2], ARL.text[3] }
 T.GAIN = { 0.2, 1, 0.6 }
 T.LOSS = { 1, 0.42, 0.42 }
 T.WARN = { 1, 0.66, 0.25 }
@@ -86,7 +87,14 @@ function T.Fonts()
       local file, size, flags = src:GetFont()
       local shift = key == "Large" and 0 or key == "Tiny" and -2 or -1
       if file and size then
-        f:SetFont(file, math.max(8, size + shift), flags)
+        -- (FF VII themes: their Reactor7 font, with its hard shadow)
+        local sz = math.max(8, size + shift)
+        if ns.ARLE.Skin:SetPaletteFont(f, sz, flags) then
+          f:SetShadowColor(0, 0, 0, 1)
+          f:SetShadowOffset(ARL.shadow or 1, -(ARL.shadow or 1))
+        else
+          f:SetFont(file, sz, flags)
+        end
       end
     end
   end

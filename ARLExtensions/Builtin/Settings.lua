@@ -6,6 +6,7 @@ local Skin = ARLE.Skin
 
 local THEMES = {
   { value = "arl", label = "ARL (default)" },
+  { value = "ff7", label = "FF VII" },
   { value = "auto", label = "Automatic (match my UI)" },
   { value = "ellesmere", label = "EllesmereUI" },
   { value = "elvui", label = "ElvUI" },
@@ -34,7 +35,7 @@ local settings = {
       type = "select",
       label = "Theme",
       tooltip = "How this window and the module windows look. ARL: flat and dark, in the style of Forever Leveling BiS. "
-        .. "Automatic matches ElvUI or EllesmereUI when you run them. Applies after a reload.",
+        .. "FF VII: Final Fantasy VII's blue menus, its font and pointing glove, with your class colour in the materia. Automatic matches ElvUI or EllesmereUI when you run them. Applies after a reload.",
       values = THEMES,
       default = "arl",
       get = function()
@@ -48,7 +49,8 @@ local settings = {
       key = "accent",
       type = "select",
       label = "Accent colour (ARL theme)",
-      tooltip = "The colour of selections, switches and headers in the ARL theme. Applies after a reload.",
+      tooltip = "The colour of selections, switches and headers in the ARL theme (FF VII keeps its cyan). "
+        .. "Applies after a reload.",
       values = {
         { value = "gold", label = "Gold" },
         { value = "class", label = "My class colour" },

@@ -244,9 +244,11 @@ function Kit.Card(def, spec)
   f:SetWidth(spec.width or C.width)
   f:SetHeight(C.icon + 2 * C.pad)
 
+  -- inside the theme's frame (the FF VII bevel is 4 px)
+  local inset = Skin:Inset()
   f.edge = f:CreateTexture(nil, "OVERLAY")
-  f.edge:SetPoint("TOPLEFT", 1, -1)
-  f.edge:SetPoint("BOTTOMLEFT", 1, 1)
+  f.edge:SetPoint("TOPLEFT", inset, -inset)
+  f.edge:SetPoint("BOTTOMLEFT", inset, inset)
   f.edge:SetWidth(C.edge)
 
   local left = C.pad + C.edge

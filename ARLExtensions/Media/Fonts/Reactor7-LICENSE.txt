@@ -1,0 +1,13 @@
+Reactor7 (Reactor7.ttf)
+Copyright (c) 2015 Caveras / Cliff Modes
+https://fontstruct.com/fontstructions/show/1172363
+
+Based on the main text font of the Final Fantasy VII video game for the
+Sony PlayStation (Squaresoft, 1997). Made with FontStruct.
+
+Licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0
+licence: https://creativecommons.org/licenses/by-nc-sa/3.0/
+
+This file is not covered by ARL Extensions' MIT licence. It is shipped
+unchanged (only repacked from WOFF to TrueType, which WoW reads) for the
+FF VII themes, in a free addon, and may not be sold or used commercially.

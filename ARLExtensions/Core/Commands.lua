@@ -77,7 +77,7 @@ function ARLExtensions_OnAddonCompartmentClick()
   end
 end
 
-local THEMES = { "arl", "auto", "ellesmere", "elvui", "blizzard" }
+local THEMES = { "arl", "ff7", "auto", "ellesmere", "elvui", "blizzard" }
 
 local C_CMD, C_ARG, C_DIM = "|cffffd100", "|cff8fc8ff", "|cff9d9d9d"
 ARLE.CMD_COLOR, ARLE.ARG_COLOR, ARLE.DIM_COLOR = C_CMD, C_ARG, C_DIM

@@ -2,7 +2,7 @@
 ## Title: ARL Extensions: Auctionator
 ## Notes: The ARL tab on the auction house: currencies (Prize Tickets, Merchant's Favor), deals (under vendor price, or well under the usual price) with price history charts, professions (craft profits, recipes, gathering), reputations (the Darkmoon Faire, your supply camp), and a Buy next button for their plans.
 ## Author: aredpanda, andreg1
-## Version: 0.27.0
+## Version: 0.28.0
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions
 ## OptionalDeps: Auctionator, ItemTree, QuestieDB
