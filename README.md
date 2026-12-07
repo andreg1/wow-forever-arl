@@ -8,7 +8,7 @@ Copy every folder of this repo (`ARLExtensions` and the `ARLE_*` packs) into `Wo
 
 `ARLExtensions` is the host. The `ARLE_*` packs load on demand, only when a feature in them is turned on.
 
-**Themes** (Settings, or `/arl theme`): ARL (flat and dark), FF VII (Final Fantasy VII's blue menus, its font and pointing glove, with your class colour in the materia), or your UI addon's (EllesmereUI, ElvUI) or Blizzard's.
+**Themes** (Settings, or `/arl theme`): ARL (flat and dark), FF VII (Final Fantasy VII's blue menus, its font, pointing glove and menu-style sounds, with your class colour in the materia), or your UI addon's (EllesmereUI, ElvUI) or Blizzard's.
 
 The FF VII themes' font, Reactor7 (`ARLExtensions/Media/Fonts`), is by Caveras / Cliff Modes under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), not under ARL's MIT licence.
 

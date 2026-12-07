@@ -60,6 +60,7 @@ function Window:New(spec)
   f.close:SetScript("OnClick", function()
     f:Hide()
   end)
+  Skin:SoundOnClick(f.close, "Back") -- FF VII's menu sound
   f.title = Kit.Text(f.titleBar, "GameFontNormalSmall")
   f.title:SetPoint("LEFT", 4, 0)
   f.title:SetPoint("RIGHT", f.close, "LEFT", -4, 0)

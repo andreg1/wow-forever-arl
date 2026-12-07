@@ -64,6 +64,28 @@ local settings = {
       end,
     },
     {
+      key = "ff7Sounds",
+      type = "boolean",
+      label = "FF VII menu sounds",
+      tooltip = "With the FF VII theme: a tick when your mouse moves to another button or row, a chime when you click, "
+        .. "a blip when you close a window or switch something off. They follow the game's sound effects volume. "
+        .. "The speaker at the top of this window turns them on and off too.",
+      default = true,
+      get = function()
+        return ARLE.db.ff7Sounds ~= false
+      end,
+      set = function(value)
+        ARLE.db.ff7Sounds = value and true or false
+        local main = _G.ARLExtensionsFrame
+        if main and main.soundToggle then
+          main.soundToggle.Paint()
+        end
+      end,
+      hidden = function()
+        return not Skin:HasSounds() -- (FF VII only)
+      end,
+    },
+    {
       key = "loginMessage",
       type = "boolean",
       label = "Show a message in chat at login",

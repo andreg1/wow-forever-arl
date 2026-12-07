@@ -19,6 +19,12 @@
 --              like the name entry; cyan labels, white text with a hard
 --              shadow in Reactor7 (FF VII's menu font). Your class colour
 --              is in the materia: the switches' orbs, the orb in the title.
+--              Menu sounds (a toggle in Settings and on the /arl window):
+--              a cursor tick when the mouse reaches another control,
+--              confirm on a click, back on closing or switching off, a
+--              buzz on a refused click. Our own synthesized sounds
+--              (tools/ff7_sounds.py), or the player's files of the same
+--              names in Interface\AddOns\ARL_Sounds when there are some.
 --   ellesmere  EllesmereUI's public Skinning API (EllesmereUI.RegisterSkin)
 --   elvui      ElvUI's Skins module (S:HandleButton, frame:SetTemplate, ...)
 --   blizzard   stock templates, no repaint
@@ -132,6 +138,7 @@ do
     shadow = 1.5,
     materia = true,
     pointer = true,
+    sounds = true,
     rule = "ff7",
     font = REACTOR7,
     fontScale = REACTOR7_SCALE,
@@ -483,6 +490,176 @@ function Skin:Divider(parent, alpha)
 end
 
 -------------------------------------------------------------------------------
+-- FF VII menu sounds
+-------------------------------------------------------------------------------
+
+local SOUNDS = "Interface\\AddOns\\ARLExtensions\\Media\\Sounds\\"
+-- The player's own files, if they put some there: Cursor / Select / Back /
+-- Error .ogg or .mp3. Outside ARL's folders, so updates leave them alone.
+local PLAYER_SOUNDS = "Interface\\AddOns\\ARL_Sounds\\"
+local SOUND_GAP = { Cursor = 0.05, Select = 0.05, Back = 0.05, Error = 0.2 } -- s between two of a kind
+local lastPlay, lastLoud, playerFile = {}, nil, {}
+local hoverTargets = setmetatable({}, { __mode = "k" }) -- frame -> true: a tick when the mouse gets there
+local clickSounds = setmetatable({}, { __mode = "k" })  -- button -> name or fn(button) -> name
+local clickHooked = setmetatable({}, { __mode = "k" })
+local poll, lastFocus
+
+-- On while the theme has sounds and the player hasn't turned them off.
+function Skin:SoundsOn()
+  return (self:IsOwn() and ARL.sounds and not (ARLE.db and ARLE.db.ff7Sounds == false)) and true or false
+end
+
+-- The theme has menu sounds at all (FF VII): for the toggles.
+function Skin:HasSounds()
+  return (self:IsOwn() and ARL.sounds) and true or false
+end
+
+function Skin:SetSoundsOn(on)
+  if ARLE.db then
+    ARLE.db.ff7Sounds = on and true or false
+  end
+end
+
+-- name: "Cursor", "Select", "Back" or "Error". Game sound effects channel,
+-- so the game's effects volume (and mute) applies.
+function Skin:Sound(name)
+  if not (PlaySoundFile and self:SoundsOn()) then
+    return
+  end
+  local now = GetTime()
+  if lastPlay[name] and now - lastPlay[name] < (SOUND_GAP[name] or 0.05) then
+    return
+  end
+  if name == "Cursor" and lastLoud and now - lastLoud < 0.12 then
+    return -- (a tick would cover the confirm it follows)
+  end
+  lastPlay[name] = now
+  if name ~= "Cursor" then
+    lastLoud = now
+  end
+  if playerFile[name] == nil then
+    -- Once a session: does the player have their own? (a missing file
+    -- just doesn't play)
+    playerFile[name] = false
+    for _, ext in ipairs({ ".ogg", ".mp3" }) do
+      local ok, willPlay = pcall(PlaySoundFile, PLAYER_SOUNDS .. name .. ext, "SFX")
+      if ok and willPlay then
+        playerFile[name] = PLAYER_SOUNDS .. name .. ext
+        return
+      end
+    end
+  end
+  pcall(PlaySoundFile, playerFile[name] or (SOUNDS .. name .. ".ogg"), "SFX")
+end
+
+local function MouseFocus()
+  if GetMouseFoci then
+    local foci = GetMouseFoci()
+    return foci and foci[1]
+  end
+  return GetMouseFocus and GetMouseFocus()
+end
+
+-- The cursor tick: a control the mouse reaching plays it. One poll for
+-- all of them, since a widget's OnEnter is often set after it's skinned
+-- (and SetScript drops hooks).
+function Skin:SoundTarget(frame)
+  if not (frame and self:HasSounds()) then
+    return
+  end
+  hoverTargets[frame] = true
+  if poll then
+    return
+  end
+  poll = CreateFrame("Frame")
+  local wait = 0
+  -- A plain OnUpdate: the host's own frame, every 0.05 s, too hot for a
+  -- wrapper; it only reads the mouse focus.
+  poll:SetScript("OnUpdate", function(_, elapsed)
+    wait = wait - elapsed
+    if wait > 0 then
+      return
+    end
+    wait = 0.05
+    if not Skin:SoundsOn() then
+      lastFocus = nil
+      return
+    end
+    local ok, focus = pcall(MouseFocus)
+    focus = ok and focus or nil
+    if focus ~= lastFocus then
+      lastFocus = focus
+      if focus and hoverTargets[focus] and focus:IsVisible() and not (focus.IsEnabled and not focus:IsEnabled()) then
+        Skin:Sound("Cursor")
+      end
+    end
+  end)
+end
+
+-- The sound a click on this button makes: a name, or fn(button) -> name.
+-- PostClick, which ARL's own buttons don't set, so the hook stays.
+function Skin:SoundOnClick(button, sound)
+  if not (button and self:HasSounds()) then
+    return
+  end
+  clickSounds[button] = sound
+  if clickHooked[button] then
+    return
+  end
+  clickHooked[button] = true
+  button:HookScript("PostClick", function(b)
+    local name = clickSounds[b]
+    if type(name) == "function" then
+      name = name(b)
+    end
+    if name then
+      Skin:Sound(name)
+    end
+  end)
+end
+
+-- A small speaker button that turns the menu sounds on and off (FF VII).
+function Skin:SoundToggle(parent)
+  if not self:HasSounds() then
+    return nil
+  end
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(20, 20)
+  Flat(b, ARL.surface)
+  Hover(b)
+  local icon = b:CreateTexture(nil, "OVERLAY")
+  icon:SetTexture(MATERIA)
+  icon:SetSize(16, 14)
+  icon:SetPoint("CENTER", 1, 0)
+  local function Paint()
+    local cell = self:SoundsOn() and 5 or 6
+    icon:SetTexCoord(cell / 8, cell / 8 + 16 / 256, 0, 14 / 32)
+  end
+  b.Paint = Paint
+  b:SetScript("OnClick", function(btn)
+    Skin:SetSoundsOn(not Skin:SoundsOn())
+    Skin:Sound("Select")
+    Paint()
+    if ARLE.RefreshUI then
+      ARLE:RefreshUI()
+    end
+    if GameTooltip:IsOwned(btn) then
+      btn:GetScript("OnEnter")(btn)
+    end
+  end)
+  b:SetScript("OnEnter", function(btn)
+    GameTooltip:SetOwner(btn, "ANCHOR_BOTTOM")
+    GameTooltip:SetText("Menu sounds: " .. (Skin:SoundsOn() and "on" or "off"))
+    GameTooltip:AddLine("Click to turn them " .. (Skin:SoundsOn() and "off" or "on") .. ".", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", GameTooltip_Hide)
+  self:SoundTarget(b)
+  Paint()
+  return b
+end
+
+-------------------------------------------------------------------------------
 -- Windows and panes
 -------------------------------------------------------------------------------
 
@@ -518,6 +695,11 @@ function Skin:CreateWindow(name, parent)
     orb:SetLit(true) -- your class colour
     frame.titleBox = tb
     frame.titleX = 6 + 26
+    -- the menu sounds' speaker, left of the close button
+    frame.soundToggle = self:SoundToggle(frame)
+    if frame.soundToggle then
+      frame.soundToggle:SetPoint("TOPRIGHT", -29, -5)
+    end
     frame.arl = true
   elseif OWN[theme] then
     Flat(frame, ARL.window)
@@ -618,11 +800,14 @@ function Skin:Button(button)
       end
       Flat(button, ARL.surface, "BACKGROUND")
       Hover(button)
-      -- FF VII: the glove points at the button under the mouse.
+      -- FF VII: the glove points at the button under the mouse, with the
+      -- cursor's tick; a click confirms.
       local hand = self:Pointer(button, "HIGHLIGHT")
       if hand then
         hand:SetPoint("RIGHT", button, "LEFT", 7, -1) -- over its own edge, less over a neighbour
       end
+      self:SoundTarget(button)
+      self:SoundOnClick(button, "Select")
       local fs = button:GetFontString()
       if fs and GameFontHighlightSmall then
         fs:SetFontObject(GameFontHighlightSmall)
@@ -723,10 +908,17 @@ local function Switch(check)
   Update()
 end
 
+-- FF VII's sound for a switch: confirm when it goes on, back when off.
+local function SwitchSound(check)
+  return check:GetChecked() and "Select" or "Back"
+end
+
 function Skin:Check(check)
   local theme = self:Theme()
   if OWN[theme] then
     Try(Switch, check)
+    self:SoundTarget(check)
+    self:SoundOnClick(check, SwitchSound)
   elseif theme == "ellesmere" then
     Try(euiS.Checkbox, check)
   elseif theme == "elvui" then
@@ -777,9 +969,15 @@ function Skin:CloseButton(parent, onClick)
   b:SetScript("OnLeave", function()
     Tint(0.75, 0.75, 0.75)
   end)
-  b:SetScript("OnClick", onClick or function()
-    parent:Hide()
+  b:SetScript("OnClick", function(...)
+    Skin:Sound("Back")
+    if onClick then
+      onClick(...)
+    else
+      parent:Hide()
+    end
   end)
+  self:SoundTarget(b)
   return b
 end
 

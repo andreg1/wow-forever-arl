@@ -7,8 +7,10 @@ them with SetTexCoord):
   1 shine  the orb's white highlight and rim light, drawn untinted on top
   2 slot   an empty materia slot: a dark hole in a silver ring
   3 glow   a soft round glow, tinted in game
-  4 hand   the pointing glove cursor, 24 x 15 at the cell's top left
-  5-7      empty
+  4 hand   the pointing glove cursor, 24 x 14 at the cell's top left
+  5 sound  a speaker with sound waves (the menu sounds are on), 16 x 14
+  6 muted  the speaker with a cross (off), 16 x 14
+  7        empty
 
 Dash.tga, 16 x 2: one dash of a text box's underline (13 on, 3 off), tiled.
 
@@ -113,22 +115,50 @@ HAND_COLORS = {
     "W": (0.97, 0.97, 0.98, 1.0),
     "L": (0.72, 0.73, 0.80, 1.0),
     "G": (0.45, 0.46, 0.56, 1.0),
+    "R": (0.91, 0.22, 0.22, 1.0),  # the cross (materia-ui's #e83838)
 }
 
 
-def hand_pixel(px, py):
-    if py < len(HAND) and px < len(HAND[py]):
-        c = HAND_COLORS.get(HAND[py][px])
+# The speaker for the sound toggle (W white, L shading, K outline; the
+# waves right of column 8 turn white below).
+SPEAKER = [
+    "......KK........",
+    ".....KWK......K.",
+    "....KWWK..K....K",
+    "KKKKWWWK...K...K",
+    "KWWWWWWK.K..K..K",
+    "KWWWWWWK..K.K..K",
+    "KWWWWWWK..K.K..K",
+    "KWWWWWWK.K..K..K",
+    "KLLLLWWK...K...K",
+    "KKKKLWWK..K....K",
+    "....KLWK......K.",
+    ".....KLK........",
+    "......KK........",
+]
+SPEAKER = [r[:9] + r[9:].replace("K", "W") for r in SPEAKER]  # white waves
+MUTED = [r[:9] + "......." for r in SPEAKER]
+for y, x in ((3, 10), (4, 11), (5, 12), (6, 13), (7, 14), (3, 14), (4, 13), (6, 11), (7, 10), (5, 12)):
+    MUTED[y] = MUTED[y][:x] + "R" + MUTED[y][x + 1:]
+
+
+def art_pixel(art, px, py):
+    if py < len(art) and px < len(art[py]):
+        c = HAND_COLORS.get(art[py][px])
         if c:
             return tuple(int(round(v * 255)) for v in c)
     return (0, 0, 0, 0)
+
+
+def hand_pixel(px, py):
+    return art_pixel(HAND, px, py)
 
 
 def empty(x, y):
     return None
 
 
-CELLS = [orb, shine, slot, glow, None, empty, empty, empty]
+CELLS = [orb, shine, slot, glow, HAND, SPEAKER, MUTED, empty]
 
 
 def pixel(cell, px, py):
@@ -167,8 +197,8 @@ def write_tga(path, w, h, fn):
 
 def materia(px, py):
     cell = CELLS[px // CELL]
-    if cell is None:
-        return hand_pixel(px % CELL, py)
+    if isinstance(cell, list):
+        return art_pixel(cell, px % CELL, py)
     return pixel(cell, px % CELL, py)
 
 

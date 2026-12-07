@@ -156,8 +156,10 @@ local function ModuleRow(index)
   end)
   row:SetScript("OnClick", function(self)
     selected, selectedPage = self.moduleId, nil
+    Skin:Sound("Select")
     ARLE:RefreshUI()
   end)
+  Skin:SoundTarget(row)
   moduleRows[index] = row
   return row
 end
@@ -207,7 +209,9 @@ local function ChildRow(index)
   row:SetScript("OnLeave", function(self)
     self.hl:Hide()
   end)
+  Skin:SoundTarget(row)
   row:SetScript("OnClick", function(self)
+    Skin:Sound("Select")
     selected, selectedPage = self.owner, self.page
     ARLE:RefreshUI()
   end)
@@ -1211,7 +1215,11 @@ function ARLE:CreatePanel()
   main:SetScript("OnDragStop", main.StopMovingOrSizing)
   main:SetClampedToScreen(true)
   main:SetScript("OnShow", function()
+    Skin:Sound("Select") -- FF VII: the menu opens
     ARLE:RefreshUI()
+  end)
+  main:SetScript("OnHide", function()
+    Skin:Sound("Back") -- and closes (Escape too)
   end)
 
   local title = Text(main.titleBox or main, main.arl and "GameFontNormal" or "GameFontNormalLarge")
@@ -1360,6 +1368,9 @@ function ARLE:CreatePanel()
   lock:EnableMouse(true)
   lock:EnableMouseWheel(true)
   lock:SetScript("OnMouseWheel", function() end)
+  lock:SetScript("OnMouseDown", function()
+    Skin:Sound("Error") -- FF VII: refused
+  end)
   local shade = lock:CreateTexture(nil, "BACKGROUND")
   shade:SetAllPoints()
   shade:SetColorTexture(0, 0, 0, 0.82)
