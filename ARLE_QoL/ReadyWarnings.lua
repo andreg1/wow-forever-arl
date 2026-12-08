@@ -45,6 +45,10 @@ local SUGGEST_MIN_MS = 120000 -- spells with at least this base cooldown are sug
 local ROW_H = 24
 local MAX_ENTRIES = 40
 local FORGET_DAYS = 120       -- a character unseen this long drops off
+-- The client's cooldown clock is the computer's uptime in ms, 32 bits: a
+-- cooldown started before the computer last rebooted reads its start this far
+-- in the future (seconds). No real cooldown is longer than half of it.
+local WRAP = 2 ^ 32 / 1000
 local STORE_KEY = "readyWarnings" -- self.shared key (in SHARED_ONLY)
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
@@ -204,7 +208,19 @@ local function Remaining(start, duration, enabled)
   if start <= 0 or duration <= GCD then
     return 0
   end
-  return math.max(0, start + duration - GetTime())
+  local t = GetTime()
+  if start > t then
+    start = start - WRAP -- started before the computer's last reboot
+  end
+  return math.max(0, start + duration - t)
+end
+
+-- An absolute end saved from a wrapped read (before 0.28.3), brought back.
+local function Unwrap(ends, from)
+  if ends and from and ends - from > WRAP / 2 then
+    return ends - WRAP
+  end
+  return ends
 end
 
 local function SpellRemaining(id)
@@ -249,6 +265,9 @@ local function Read(e)
     s.remaining = SpellRemaining(e.id)
   end
   local now = Lib.Now()
+  if ends[key] then
+    ends[key] = Unwrap(ends[key], now)
+  end
   if s.remaining and s.remaining > 0 and s.remaining ~= math.huge then
     -- Kept as server time, so a relog or an API that forgets it still knows.
     F.char.ends = F.char.ends or {}
@@ -284,7 +303,7 @@ local function Others(e)
     if type(cd) == "table" then
       local o = { who = name, class = c.class, pending = cd.pending == true }
       if not o.pending then
-        local ends = tonumber(cd.ends) or 0
+        local ends = Unwrap(tonumber(cd.ends) or 0, tonumber(c.at) or now)
         o.left = math.max(0, ends - now)
         o.ready = o.left <= 0
       end
