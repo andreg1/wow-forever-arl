@@ -10,6 +10,10 @@
 --    gives the percent next to those words. Food is Consumable / Food & Drink
 --    (class 0, subclass 5) in bags 0..NUM_BAG_SLOTS. Results are cached per
 --    itemID / spellID; a tooltip still loading is never cached as "no XP".
+--    A buff's tooltip is read by its aura instance (by index only when the
+--    client lacks that: the index can point at another buff), then its spell
+--    description; a buff once read as XP that way is remembered account-wide
+--    (shared.xpBuffs), so a bad read later can't nag "no XP buff" while it's up.
 --  * Gourmand (Legacy talent, spell 1225499) makes a serving last
 --    15 + 5 x rank minutes; read through C_Traits for the supply line.
 --  * One reminder at a time: XP food in the bags beats the active XP buff
@@ -339,6 +343,61 @@ local function ScanBags(debugOut)
   return out
 end
 
+local Call = ARLE.Lib.Call -- (missing, throwing or hidden: nil)
+local Plain, Str = ARLE.Lib.Plain, ARLE.Lib.Str
+
+-- Buffs once read as XP buffs, account-wide (spellID -> percent): a spell's
+-- percent never changes, so a later half-loaded or mismatched tooltip can't
+-- turn a known XP buff into "no XP buff".
+local function KnownBuffs()
+  local shared = F.shared
+  if type(shared) ~= "table" then
+    return nil
+  end
+  shared.xpBuffs = type(shared.xpBuffs) == "table" and shared.xpBuffs or {}
+  return shared.xpBuffs
+end
+
+-- The buff's tooltip: by its aura instance when the client can (exact), else
+-- by index (the aura list and the tooltip's index may not line up, which read
+-- another buff's tooltip under the XP buff's spell ID).
+local function BuffTooltip(aura, i)
+  local inst = Plain(aura.auraInstanceID)
+  if inst and C_TooltipInfo.GetUnitBuffByAuraInstanceID then
+    local data = Call(C_TooltipInfo.GetUnitBuffByAuraInstanceID, "player", inst, "HELPFUL")
+    if data then
+      return data, "by instance"
+    end
+  end
+  return (Call(C_TooltipInfo.GetUnitBuff, "player", i, "HELPFUL")), "by index"
+end
+
+-- Percent, false (no XP) or nil (unreadable) for one buff, and the line read.
+local function ReadBuff(aura, i, spellID)
+  local data, how = BuffTooltip(aura, i)
+  local p, line
+  if data and not Secret(data) and type(data.lines) == "table" and not Secret(data.lines) then
+    if #data.lines > 1 then -- (only the name: description not loaded yet)
+      p, line = ParseTooltip(data, false)
+    end
+  end
+  -- The spell's own description, a second source: it holds the XP line even
+  -- when the tooltip came back short (name and time left only).
+  local desc = C_Spell and C_Spell.GetSpellDescription and Str(Call(C_Spell.GetSpellDescription, spellID))
+  if not p and desc then
+    local dp = LinePercent(Normalize(desc))
+    if dp then
+      return dp, Normalize(desc), "description"
+    end
+  end
+  -- "No XP" is only believed once the description has loaded and agrees;
+  -- before that the tooltip can hold just the name and time left.
+  if p == false and not desc then
+    p = nil
+  end
+  return p, line, how
+end
+
 -- { percent (0 = none), expires (0 = no end), spellID, unknown = a buff
 --   couldn't be read }
 local function ScanBuff(debugOut)
@@ -358,36 +417,30 @@ local function ScanBuff(debugOut)
     if not spellID or Secret(spellID) then
       out.unknown = true
     else
-      local p, line = auraCache[spellID], nil
-      if p == nil or debugOut then
-        local okTip, data = pcall(C_TooltipInfo.GetUnitBuff, "player", i, "HELPFUL")
-        p = nil
-        if okTip and data and not Secret(data) and type(data.lines) == "table" and not Secret(data.lines) then
-          local lines = data.lines
-          if #lines == 1 then
-            p = nil -- only the name: description not loaded yet
-          else
-            p, line = ParseTooltip(data, false)
+      local known = KnownBuffs()
+      local p, line, how = auraCache[spellID], nil, nil
+      if known and known[spellID] and not debugOut then
+        p = known[spellID]
+      elseif p == nil or debugOut then
+        p, line, how = ReadBuff(aura, i, spellID)
+        if type(p) == "number" then
+          -- (an index read may be another buff's tooltip: not kept for good)
+          if known and how ~= "by index" then
+            known[spellID] = p
           end
+        elseif known and known[spellID] then
+          -- Read as XP before: a reading that says otherwise is a bad one.
+          F:Debug("buff %d read as %s (%s), but it's a known %d%% XP buff", spellID, tostring(p), tostring(how),
+            known[spellID])
+          p = known[spellID]
         end
-        -- "No XP" is only believed once the spell's description has loaded;
-        -- before that the tooltip can hold just the name and time left, and
-        -- caching "no XP" would nag to eat while the food buff is up.
-        local described = true
-        if p == false and C_Spell and C_Spell.GetSpellDescription and spellID then
-          local okDesc, desc = pcall(C_Spell.GetSpellDescription, spellID)
-          described = okDesc and type(desc) == "string" and desc ~= ""
-        end
-        if p == false and not described then
-          p = nil
-        end
-        if p ~= nil and spellID then
+        if p ~= nil then
           auraCache[spellID] = p
         end
       end
       if debugOut then
-        debugOut[#debugOut + 1] = string.format("buff %s: %s%s", Secret(aura.name) and "?" or tostring(aura.name),
-          p == nil and "not readable yet" or (p and (p .. "% XP") or "no XP bonus"),
+        debugOut[#debugOut + 1] = string.format("buff %s (%d, %s): %s%s", Secret(aura.name) and "?" or tostring(aura.name),
+          spellID, how or "remembered", p == nil and "not readable yet" or (p and (p .. "% XP") or "no XP bonus"),
           line and ("  |cff999999" .. line .. "|r") or "")
       end
       if p == nil then
@@ -403,8 +456,6 @@ local function ScanBuff(debugOut)
   end
   return out
 end
-
-local Call = ARLE.Lib.Call -- (missing, throwing or hidden: nil)
 
 local function NodeIsGourmand(configID, nodeID, node)
   if nodeID == GOURMAND then
@@ -1164,6 +1215,17 @@ F.commands = {
   { name = "debug", help = "what each food and buff tooltip reads as", always = true,
     run = function(self) self:DebugDump() end },
   { name = "test", help = "shows the alert for 20 seconds so you can move it", run = function(self) self:Test() end },
+  { name = "forget", help = "forgets which buffs were read as XP buffs (on every character)", always = true,
+    run = function(self)
+      if type(self.shared) == "table" then
+        self.shared.xpBuffs = {}
+      end
+      wipe(auraCache)
+      self:Print("forgot the XP buffs read so far; they're read again from their tooltips.")
+      if self._active then
+        Schedule(self)
+      end
+    end },
   { name = "reset", help = "puts the alert back in its default spot", run = function(self)
     self.char.position = nil
     self:OnResetPosition()

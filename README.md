@@ -17,7 +17,7 @@ The FF VII themes' font, Reactor7 (`ARLExtensions/Media/Fonts`), is by Caveras /
 | Pack | Feature | Command | Needs |
 |---|---|---|---|
 | Quality of Life | Sleeping Bag: reminder to use the Cozy Sleeping Bag for Well-Rested, with a stack timeline while you lie in it | `/arl bag` | Nothing |
-| Quality of Life | XP Food: reminds you to eat your experience food when its buff is missing, weaker or ending, and when you run low; click the icon to eat | `/arl food` | Nothing |
+| Quality of Life | XP Food: reminds you to eat your experience food when its buff is missing, weaker or ending, and when you run low; click the icon to eat | `/arl food` (`forget` re-reads the XP buffs) | Nothing |
 | Quality of Life | Fishing Pole Alert: warns when you fight with a fishing pole, with a key to put your weapons back on | `/arl fish` | Nothing |
 | Quality of Life | Spec Gear Swap: equips a spec's gear set on a spec switch, keeps the set saved, restores emptied action bars | `/arl gear` | Nothing |
 | Quality of Life | LFG Role Filter: filters the Group Browser by role, class, level 60 or for a class run (every class once), with Whisper / Invite and optional auto-invite; messages every tank, healer or group it shows (one at a time, each sent with your Enter) and sorts their replies into positive, neutral and negative, with an optional goodbye to the negative ones | `/arl lfg`, `/arl lfg replies`, `/arl lfg stop` | Nothing |
