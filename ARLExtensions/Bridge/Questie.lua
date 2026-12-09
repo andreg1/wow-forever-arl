@@ -198,8 +198,70 @@ function Q.QuestTag(id)
   return type(tag) == "number" and tag or nil
 end
 
--- An area ID's world map (subzones resolve to their zone), via Questie's ZoneDB.
+-- QuestieDB's own zone tables (support\<flavor>\Zones\areaIdToUiMapId.lua and
+-- subZoneToParentZone.lua, published as LibQuestieDB.Support.Get("ZoneDB")
+-- .private.*, each a "return { ... }" chunk; a table taken as is). The main
+-- table already maps subzones to their zone's map; an override of 0 means "no
+-- map". Read once, so the QuestieDB addon alone is enough (Questie itself
+-- isn't installed everywhere). nil while QuestieDB hasn't published them.
+local zoneTables
+
+local function SupportTable(private, key)
+  local v = private[key]
+  if type(v) == "string" and loadstring then
+    local fn = loadstring(v)
+    local ok, t = fn and pcall(fn)
+    v = ok and t or nil
+  end
+  return type(v) == "table" and v or nil
+end
+
+local function ZoneTables()
+  if zoneTables then
+    return zoneTables
+  end
+  local lib = _G.LibQuestieDB
+  local support = type(lib) == "table" and type(lib.Support) == "table" and lib.Support or nil
+  if not support or type(support.Get) ~= "function" then
+    return nil
+  end
+  local ok, zoneDB = pcall(support.Get, "ZoneDB")
+  local private = ok and type(zoneDB) == "table" and type(zoneDB.private) == "table" and zoneDB.private
+  local main = private and SupportTable(private, "areaIdToUiMapId")
+  if not main then
+    return nil
+  end
+  zoneTables = {
+    main = main,
+    override = SupportTable(private, "areaIdToUiMapIdOverride") or {},
+    parent = SupportTable(private, "subZoneToParentZone") or {},
+    parentOverride = SupportTable(private, "subZoneToParentZoneOverride") or {},
+  }
+  return zoneTables
+end
+
+local function DBUiMap(t, areaId)
+  local uiMap = t.override[areaId]
+  if uiMap == nil then
+    uiMap = t.main[areaId]
+  end
+  return uiMap
+end
+
+-- An area ID's world map (subzones resolve to their zone): QuestieDB's
+-- tables first, else Questie's ZoneDB.
 function Q.UiMapForArea(areaId)
+  local t = type(areaId) == "number" and ZoneTables()
+  if t then
+    local uiMap = DBUiMap(t, areaId)
+    if uiMap == nil then
+      local parentId = t.parentOverride[areaId] or t.parent[areaId]
+      uiMap = type(parentId) == "number" and DBUiMap(t, parentId) or nil
+    end
+    if type(uiMap) == "number" then
+      return uiMap > 0 and uiMap or nil
+    end
+  end
   local zoneDB = Q.Module("ZoneDB")
   if zoneDB and type(zoneDB.GetUiMapIdByAreaId) == "function" then
     local ok, uiMap = pcall(zoneDB.GetUiMapIdByAreaId, zoneDB, areaId)
@@ -207,6 +269,14 @@ function Q.UiMapForArea(areaId)
       return uiMap
     end
   end
+end
+
+-- Something that can map zones is loaded: QuestieDB publishing its support
+-- tables, or Questie. False = ZoneReady will never come.
+function Q.HasZoneSource()
+  local lib = _G.LibQuestieDB
+  local support = type(lib) == "table" and type(lib.Support) == "table" and lib.Support or nil
+  return (support ~= nil and type(support.Get) == "function") or Q.Ready()
 end
 
 -- Questie's zone table answers (it's filled a moment after login): until

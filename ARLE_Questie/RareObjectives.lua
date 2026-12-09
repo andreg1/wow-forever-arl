@@ -150,15 +150,12 @@ end
 --             Forever have only a name in QuestieDB, and their quests no
 --             zone (2026-11-20: Withermaw, Bonesnout, Elder Shaman Bloodmane)
 -- nil + why when unknown (then it counts as everywhere): "loading" while
--- Questie's zone table isn't filled yet (Rebuild runs again), "nodata".
+-- the zone tables aren't readable yet (Rebuild runs again), "nodata".
 local function MapsFor(npcId, questId)
-  if not Q.Ready() then
-    -- (Questie missing, or only its "client not supported" toc loaded: an
-    -- update without a _Camelot toc, 2026-11-18 and 2026-11-20)
-    return nil, "noquestie"
-  end
   if not Q.ZoneReady() then
-    return nil, "loading"
+    -- (zone maps come from QuestieDB's tables, else Questie's ZoneDB; neither
+    -- loaded = QuestieDB missing, or only a "client not supported" toc of it)
+    return nil, Q.HasZoneSource() and "loading" or "noquestie"
   end
   local maps = Lib.QuestPlaces.NpcMaps(npcId)
   if maps then
@@ -340,7 +337,7 @@ local function Rebuild()
   end
   UpdateMacro()
   if zonesLoading then
-    F:Debug("Questie's zones aren't loaded yet: rebuilding in 5 s")
+    F:Debug("zone maps aren't loaded yet: rebuilding in 5 s")
     F:Debounce("rebuild", 5, Rebuild)
   end
 end
@@ -833,9 +830,9 @@ F.commands = {
       any = true
       local state
       if not entry.maps then
-        state = entry.from == "loading" and "|cffffd100Questie's zones still loading, watched everywhere for now|r"
-          or entry.from == "noquestie" and "|cffff6060Questie isn't running (check it's enabled and loads on this "
-            .. "client), watched everywhere|r"
+        state = entry.from == "loading" and "|cffffd100zone maps still loading, watched everywhere for now|r"
+          or entry.from == "noquestie" and "|cffff6060no zone maps (QuestieDB not loaded, or too old; check it's enabled "
+            .. "and up to date), watched everywhere|r"
           or "|cffffd100zone unknown (no location in Questie's data), watched everywhere|r"
       elseif active[npcId] then
         state = "|cff40ff40watching here|r"

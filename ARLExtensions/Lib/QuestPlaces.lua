@@ -17,7 +17,8 @@
 -- (creature {id, text}, object {id, text}, item {id, text}, reputation,
 -- kill credit {{ids}, rootId, text}, spell); finishedBy = {npcIds, objectIds};
 -- triggerEnd = {text, {[areaId] = coords}}. Spawns are keyed by areaId and
--- become world maps through Questie's ZoneDB (ARLE.Bridge.Questie).
+-- become world maps through QuestieDB's zone tables, else Questie's ZoneDB
+-- (ARLE.Bridge.Questie.UiMapForArea).
 local _, ns = ...
 local ARLE = ns.ARLE
 local P = {}
@@ -94,7 +95,7 @@ local function EntityMaps(kind, id)
   local v = cache[id]
   if v == nil then
     if not Q.ZoneReady() then
-      return nil -- (not cached: asked again once Questie's zones are loaded)
+      return nil -- (not cached: asked again once the zone tables are loaded)
     end
     local maps, any = {}, false
     local get = kind == "npc" and DB.Npc or DB.Object
