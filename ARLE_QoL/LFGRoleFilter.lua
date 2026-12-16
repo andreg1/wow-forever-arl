@@ -38,6 +38,8 @@ end
 local Skin, Kit, Lib = ARLE.Skin, ARLE.UI.Kit, ARLE.Lib
 
 local ROW_H = 36
+local ROW_H_AREA = 48 -- with the "where they are" line
+local ROSTER_KEEP = 10 -- seconds a guild / friends zone lookup is reused
 local PANEL_W = 270
 local ROLES = { "tank", "healer", "dps" }
 local ROLE_LABEL = { tank = "Tank", healer = "Healer", dps = "DPS" }
@@ -80,6 +82,8 @@ local F = {
       default = false, cmd = "60" },
     { key = "classRun", type = "boolean", label = "Class run: only classes nobody in your group has (you included)",
       default = false, cmd = "classrun" },
+    { key = "showArea", type = "boolean", label = "Show where each player is (a group: its leader)", default = true,
+      cmd = "where" },
     { type = "header", label = "Classes (solo players; none ticked = any)" },
   },
 }
@@ -245,6 +249,48 @@ local function ActivityInfo(aid)
 end
 
 -------------------------------------------------------------------------------
+-- Where a player is when the search result doesn't say: guild roster, then
+-- friends list (both only know online players). Keyed by ARLE:ShortName.
+-------------------------------------------------------------------------------
+
+local zones, zonesAt = {}, 0
+
+local function KnownZones()
+  local now = GetTime()
+  if now - zonesAt < ROSTER_KEEP then
+    return zones
+  end
+  zonesAt = now
+  wipe(zones)
+  if IsInGuild and IsInGuild() and GetNumGuildMembers then
+    for i = 1, GetNumGuildMembers() or 0 do
+      local n, _, _, _, _, zone, _, _, online = GetGuildRosterInfo(i)
+      n, zone = Lib.Str(n), Lib.Str(zone)
+      if n and zone and online then
+        zones[ARLE:ShortName(n)] = zone
+      end
+    end
+  end
+  local FL = rawget(_G, "C_FriendList")
+  if FL and FL.GetNumFriends and FL.GetFriendInfoByIndex then
+    for i = 1, Call(FL.GetNumFriends) or 0 do
+      local t = Call(FL.GetFriendInfoByIndex, i)
+      if Lib.Readable(t) and t.connected then
+        local n, zone = Lib.Str(t.name), Lib.Str(t.area)
+        if n and zone then
+          zones[ARLE:ShortName(n)] = zones[ARLE:ShortName(n)] or zone
+        end
+      end
+    end
+  end
+  return zones
+end
+
+local function RowHeight()
+  return F.db.showArea and ROW_H_AREA or ROW_H
+end
+
+-------------------------------------------------------------------------------
 -- Building entries
 -------------------------------------------------------------------------------
 
@@ -287,7 +333,11 @@ local function BuildEntry(id)
     e.class = P(lead.classFilename)
     e.className = P(lead.className)
     e.level = P(lead.level)
-    e.area = P(lead.areaName)
+    e.area = Lib.Str(P(lead.areaName))
+  end
+  if not e.area and e.leader then
+    e.area = KnownZones()[ARLE:ShortName(e.leader)]
+    e.areaFrom = e.area and "roster"
   end
 
   if e.members <= 1 then
@@ -535,7 +585,8 @@ local function RowTooltip(row)
     GameTooltip:AddLine(table.concat(line, " "), 1, 1, 1)
   end
   if e.area then
-    GameTooltip:AddLine(e.area, 0.7, 0.7, 0.7)
+    GameTooltip:AddLine((e.solo and "In " or "Leader in ") .. e.area
+      .. (e.areaFrom and " (guild / friends list)" or ""), 0.7, 0.7, 0.7)
   end
   if e.activity then
     GameTooltip:AddLine(e.activity, 1, 0.82, 0)
@@ -574,7 +625,6 @@ end
 local function CreateRow(i)
   local row = CreateFrame("Frame", nil, content)
   row:SetSize(PANEL_W - 30, ROW_H)
-  row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
   row:EnableMouse(true)
   F:Script(row, "OnEnter", RowTooltip)
   F:Script(row, "OnLeave", GameTooltip_Hide)
@@ -586,9 +636,13 @@ local function CreateRow(i)
   row.name:SetWidth(120)
   row.name:SetWordWrap(false)
   row.sub = Kit.Text(row, "GameFontHighlightSmall")
-  row.sub:SetPoint("BOTTOMLEFT", 4, 4)
+  row.sub:SetPoint("TOPLEFT", 4, -20)
   row.sub:SetWidth(150)
   row.sub:SetWordWrap(false)
+  row.area = Kit.Text(row, "GameFontDisableSmall")
+  row.area:SetPoint("TOPLEFT", 4, -33)
+  row.area:SetWidth(180)
+  row.area:SetWordWrap(false)
   row.icons = {}
   for k = 1, 3 do
     local t = row:CreateTexture(nil, "ARTWORK")
@@ -611,8 +665,18 @@ local function CreateRow(i)
   return row
 end
 
-local function FillRow(row, e)
+local function FillRow(row, i, e)
+  local h = RowHeight()
+  row:SetHeight(h)
+  row:ClearAllPoints()
+  row:SetPoint("TOPLEFT", 0, -(i - 1) * h)
   row.entry = e
+  if F.db.showArea then
+    row.area:SetText(e.area or "Location unknown")
+    row.area:Show()
+  else
+    row.area:Hide()
+  end
   row.name:SetText(e.leader or "...")
   row.name:SetTextColor(ClassColor(e.class))
   local sub
@@ -655,13 +719,13 @@ local function Redraw()
   rows = rows or {}
   for i, e in ipairs(shown) do
     rows[i] = rows[i] or CreateRow(i)
-    FillRow(rows[i], e)
+    FillRow(rows[i], i, e)
   end
   for i = #shown + 1, #rows do
     rows[i]:Hide()
     rows[i].entry = nil
   end
-  content:SetHeight(math.max(1, #shown * ROW_H))
+  content:SetHeight(math.max(1, #shown * RowHeight()))
   countText:SetText(("%d of %d"):format(#shown, #results))
   if anySecret then
     statusText:SetText("Some results are hidden here (secret values).")
@@ -1027,7 +1091,7 @@ local function CreatePanel()
   scroll:SetScrollChild(content)
   F:Script(scroll, "OnMouseWheel", function(self, delta)
     local max = math.max(0, content:GetHeight() - self:GetHeight())
-    local v = math.min(max, math.max(0, self:GetVerticalScroll() - delta * ROW_H * 2))
+    local v = math.min(max, math.max(0, self:GetVerticalScroll() - delta * RowHeight() * 2))
     self:SetVerticalScroll(v)
   end)
 end
