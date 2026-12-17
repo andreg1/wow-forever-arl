@@ -27,7 +27,6 @@ local TOP_H = 38        -- the two top rows
 local BTN = 16          -- button height
 local ROW_H = 16        -- a list row
 local ROWS = 8          -- list rows shown (the rest scroll)
-local LOG_SHOWN = 100   -- newest log lines listed
 local HIST_W = 280
 local HIST_ROW = 28
 local HIST_ROWS = 7
@@ -182,6 +181,41 @@ local function When(at)
   return at and date("%d %b %H:%M", at) or "?"
 end
 
+-- The Log: one line per item looted or used, and one each for coin, quest
+-- gold and repairs, with their totals; the latest activity first.
+local function GroupedLog(s)
+  local out = {}
+  -- (sessions from before 0.29.2 have no times on their lines: read them from the log)
+  local lastAt = {}
+  for _, line in ipairs(s.log or {}) do
+    local key = line.k .. ":" .. (line.key or "")
+    lastAt[key] = line.at
+  end
+  for _, k in ipairs({ "loot", "used" }) do
+    for key, e in pairs(s[k] or {}) do
+      out[#out + 1] = { k = k, id = e.id, link = e.link, n = e.n, each = e.each, src = e.src,
+        value = e.each and (k == "used" and -e.each * e.n or e.each * e.n),
+        at = e.last or lastAt[k .. ":" .. key], first = e.first, times = e.times }
+    end
+  end
+  local t = G.Totals(s)
+  for _, k in ipairs({ "coin", "quest", "repairs" }) do
+    local v = t and t[k] or 0
+    if v > 0 then
+      local m = s.money and s.money[k] or {}
+      out[#out + 1] = { k = k, icon = KIND[k].icon, name = KIND[k].label, value = k == "repairs" and -v or v,
+        at = m.last or lastAt[k .. ":"], first = m.first, times = m.times }
+    end
+  end
+  table.sort(out, function(a, b)
+    if (a.at or 0) ~= (b.at or 0) then
+      return (a.at or 0) > (b.at or 0)
+    end
+    return math.abs(a.value or 0) > math.abs(b.value or 0)
+  end)
+  return out
+end
+
 -- The list's lines for a view: { icon, link, name, n, value, each, src, at, k, id }.
 local function Lines(s, which)
   local out = {}
@@ -189,15 +223,7 @@ local function Lines(s, which)
     return out
   end
   if which == "log" then
-    local log = s.log or {}
-    for i = #log, math.max(1, #log - LOG_SHOWN + 1), -1 do
-      local line = log[i]
-      local kind = KIND[line.k] or {}
-      local e = s[line.k] and line.key and s[line.k][line.key]
-      out[#out + 1] = { k = line.k, id = line.id, link = line.link, n = line.n, at = line.at,
-        icon = kind.icon, name = kind.label, value = G.LineValue(s, line), each = e and e.each, src = e and e.src }
-    end
-    return out
+    return GroupedLog(s)
   end
   local t = G.Totals(s)
   local list = which == "used" and s.used or s.loot
@@ -218,6 +244,8 @@ local function Lines(s, which)
   end
   return out
 end
+
+UI.Lines = Lines -- (what a view lists, for the report and the tests)
 
 -------------------------------------------------------------------------------
 -- List rows
@@ -251,7 +279,10 @@ local function RowTooltip(row)
       0.8, 0.8, 0.8, 1, 1, 1)
   end
   if d.at then
-    GameTooltip:AddLine((KIND[d.k] and KIND[d.k].verb or "At") .. " " .. date("%H:%M:%S", d.at), 0.6, 0.6, 0.6)
+    local verb = KIND[d.k] and KIND[d.k].verb or "At"
+    local times = d.times and d.times > 1 and (" " .. d.times .. " times, first " .. date("%H:%M", d.first or d.at)
+      .. ", last ") or " "
+    GameTooltip:AddLine(verb .. times .. date("%H:%M", d.at), 0.6, 0.6, 0.6)
   end
   GameTooltip:Show()
 end
@@ -602,7 +633,8 @@ local function BuildBody()
   body.tabs:SetPoint("LEFT", 0, 0)
   body.tabs:SetPoint("RIGHT", 0, 0)
   body.filters = Kit.FilterButtons(body.tabs, {
-    { key = "log", label = "Log", width = 40, tip = "Everything as it happened, newest first." },
+    { key = "log", label = "Log", width = 40, tip = "Everything looted and used, one line per item and one for coin, "
+      .. "the latest first." },
     { key = "loot", label = "Loot", width = 44, tip = "What you looted, the most valuable first." },
     { key = "used", label = "Used", width = 44, tip = "The consumables you used, and repairs." },
   }, function()
@@ -829,16 +861,9 @@ function UI.Refresh()
     if viewing then
       card.body.viewText:SetText((viewing.zone or "Session") .. " |cff999999" .. When(viewing.started) .. "|r")
     end
-    -- the Log needs the current session's log (saved ones have none)
     local which = F.char.view or "log"
-    if which == "log" and not (v and v.log) then
-      which = "loot"
-    end
     card.body.filters.Paint()
     for _, b in ipairs(card.body.filters) do
-      if b.key == "log" then
-        b:SetEnabled(not viewing)
-      end
       local fs = b:GetFontString()
       if fs and b.key == which then
         local ar, ag, ab = Skin:Accent()
@@ -883,9 +908,6 @@ function UI.View(entry)
   viewing = entry
   if entry then
     F.char.expanded = true
-    if (F.char.view or "log") == "log" then
-      F.char.view = "loot"
-    end
   end
   UI.Refresh()
 end

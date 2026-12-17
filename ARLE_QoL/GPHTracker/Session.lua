@@ -328,7 +328,7 @@ function G.Changed()
 end
 
 local counts -- itemID -> count of consumables and usable items in the bags (see Bags)
-local ReadCounts, Watched
+local ReadCounts, Watched, Stamp
 
 local function Fresh(spec)
   local now = Now()
@@ -484,6 +484,14 @@ local function Log(s, e)
   end
 end
 
+-- A grouped line's times: first and last seen, how many times (the Log's order and its tooltips).
+Stamp = function(e)
+  local now = Now()
+  e.first = e.first or now
+  e.last = now
+  e.times = (e.times or 0) + 1
+end
+
 -- The item's ID and random suffix: items "of the Monkey" and "of the Eagle"
 -- are told apart, the link's level fields aren't.
 local function ItemKey(link, id)
@@ -509,6 +517,7 @@ function G.AddLoot(link, n)
     s.loot[key] = e
   end
   e.n = e.n + n
+  Stamp(e)
   if each then
     e.each, e.src = each, src
   end
@@ -541,6 +550,7 @@ function G.AddUsed(id, n, byCast)
     s.used[key] = e
   end
   e.n = e.n + n
+  Stamp(e)
   if each then
     e.each, e.src = each, src
   end
@@ -556,22 +566,12 @@ function G.AddMoney(kind, copper)
     return
   end
   s[kind] = (s[kind] or 0) + copper
+  s.money = s.money or {}
+  s.money[kind] = s.money[kind] or {}
+  Stamp(s.money[kind])
   Log(s, { k = kind, v = copper })
   F:Debug("%s: %s", kind, G.Money(copper))
   G.Changed()
-end
-
--- What a log line is worth (signed), and a saved list entry's total.
-function G.LineValue(s, line)
-  if line.v then
-    return line.k == "repairs" and -line.v or line.v
-  end
-  local e = s[line.k] and s[line.k][line.key]
-  local each = e and e.each
-  if not each then
-    return nil
-  end
-  return line.k == "used" and -each * line.n or each * line.n
 end
 
 -------------------------------------------------------------------------------
