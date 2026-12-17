@@ -77,6 +77,13 @@ function F:OnEnable()
     end
   end)
   self:On("BAG_UPDATE_DELAYED", Bags)
+  -- (an item's own spell cast just before it leaves the bags: it was used)
+  self:OnUnit("UNIT_SPELLCAST_SUCCEEDED", "player", function(_, _, _, _, spellID)
+    G.OnCast(spellID)
+  end)
+  self:OnUnit("UNIT_SPELLCAST_CHANNEL_START", "player", function(_, _, _, _, spellID)
+    G.OnCast(spellID)
+  end)
   self:On("GET_ITEM_INFO_RECEIVED", function()
     if G.Session() then
       F:Debounce("prices", 0.5, G.Changed)

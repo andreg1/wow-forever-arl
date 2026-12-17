@@ -327,8 +327,8 @@ function G.Changed()
   end)
 end
 
-local counts -- itemID -> count of consumables in the bags (see Bags)
-local ReadCounts
+local counts -- itemID -> count of consumables and usable items in the bags (see Bags)
+local ReadCounts, Watched
 
 local function Fresh(spec)
   local now = Now()
@@ -521,15 +521,17 @@ function G.AddLoot(link, n)
   G.Changed()
 end
 
-function G.AddUsed(id, n)
+-- byCast: the player cast this item's own spell (eaten, drunk, read): it's
+-- listed even when it's worth nothing, so the log shows what was used.
+function G.AddUsed(id, n, byCast)
   local s = G.Running()
   if not (s and id) or F.db.consumables == false then
     return
   end
   local link = Lib.Str(Lib.Plain(select(2, Items.GetInfo(id)))) -- (nil until the client has it: shown later)
   local each, src = G.Price(id, link, true)
-  if each == 0 then
-    F:Debug("used %s x%d: worth nothing, not counted", link or id, n)
+  if each == 0 and not byCast then
+    F:Debug("used %s x%d: worth nothing (no vendor or auction price), not listed", link or id, n)
     return
   end
   local key = tostring(id)
@@ -675,8 +677,12 @@ local exchangeUntil = 0   -- GetTime() until which a just-closed one still count
 
 function G.SetExchange(key, open)
   if open then
+    if not exchange[key] then
+      F:Debug("%s opened: items leaving the bags now aren't used (unless eaten, drunk or read)", key)
+    end
     exchange[key] = true
   elseif exchange[key] then
+    F:Debug("%s closed", key)
     exchange[key] = nil
     exchangeUntil = GetTime() + EXCHANGE_GRACE
   end
@@ -698,6 +704,66 @@ function G.ExchangeList()
   return out
 end
 
+-- The item's own "Use:" spell: spellID, name (nil for items without one).
+local function ItemSpell(id)
+  local fn = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+  if not fn then
+    return nil
+  end
+  local name, spellID = Lib.Call(fn, id)
+  return Lib.Plain(spellID), Lib.Str(Lib.Plain(name))
+end
+
+-- Watched in the bags: consumable classes, and any other item that can be
+-- used (edible raw fish and meat are Trade Goods on this client), but not
+-- quest items. Cached once the client has the item's data.
+local watched = {}
+Watched = function(id)
+  local w = watched[id]
+  if w ~= nil then
+    return w
+  end
+  local class = ClassOf(id)
+  if CONSUMABLE_CLASS[class or -1] then
+    w = true
+  elseif class == 12 then
+    w = false
+  else
+    local spellID, name = ItemSpell(id)
+    w = (spellID or name) and true or false
+    if not w and not Lib.Plain((Items.GetInfo(id))) then
+      return false -- (data not loaded: asked again next time)
+    end
+  end
+  watched[id] = w
+  return w
+end
+
+-- The player's recent casts (spell ID and name -> GetTime()), to tell an item
+-- that was used from one that left the bags another way.
+local CAST_WINDOW = 3 -- s
+local casts = {}
+
+function G.OnCast(spellID)
+  spellID = Lib.Plain(spellID)
+  if not spellID then
+    return
+  end
+  local now = GetTime()
+  casts[spellID] = now
+  local name = Lib.SpellName(spellID)
+  if name then
+    casts[name] = now
+  end
+end
+
+-- Did the player just cast this item's own spell?
+local function UsedByCast(id)
+  local spellID, name = ItemSpell(id)
+  local at = (spellID and casts[spellID]) or (name and casts[name])
+  return at and GetTime() - at <= CAST_WINDOW or false
+end
+
 ReadCounts = function()
   local out = {}
   if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then
@@ -708,7 +774,7 @@ ReadCounts = function()
       local info = Lib.Call(C_Container.GetContainerItemInfo, bag, slot)
       if Lib.Readable(info) then
         local id = Lib.Plain(info.itemID)
-        if id and CONSUMABLE_CLASS[ClassOf(id) or -1] then
+        if id and Watched(id) then
           out[id] = (out[id] or 0) + (Lib.Plain(info.stackCount) or 1)
         end
       end
@@ -721,13 +787,20 @@ end
 function G.Bags()
   local now = ReadCounts()
   if counts and G.Running() and F.db.consumables ~= false then
-    if G.Exchanging() then
-      F:Debug("bags changed with %s open: not counted as used", table.concat(G.ExchangeList(), ", ") ~= ""
-        and table.concat(G.ExchangeList(), ", ") or "a window just closed")
-    else
-      for id, old in pairs(counts) do
-        local d = old - (now[id] or 0)
-        if d > 0 then
+    local exchanging = G.Exchanging()
+    for id, old in pairs(counts) do
+      local d = old - (now[id] or 0)
+      if d > 0 then
+        if UsedByCast(id) then
+          -- (its own spell was cast: used, whatever its class and whatever window is open)
+          G.AddUsed(id, d, true)
+        elseif not CONSUMABLE_CLASS[ClassOf(id) or -1] then
+          F:Debug("%s x%d left the bags without being used (not eaten, drunk or read): not counted", Items.Link(id), d)
+        elseif exchanging then
+          local open = table.concat(G.ExchangeList(), ", ")
+          F:Debug("%s x%d left the bags with %s: not counted as used", Items.Link(id), d,
+            open ~= "" and (open .. " open") or "a window just closed")
+        else
           G.AddUsed(id, d)
         end
       end

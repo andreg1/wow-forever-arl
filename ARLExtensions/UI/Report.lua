@@ -214,7 +214,7 @@ Builtin({ name = "report", aliases = { "bug" }, open = true,
     ARLE:ShowReport()
   end })
 
-Builtin({ name = "debug", args = "[feature | off]", open = true,
+Builtin({ name = "debug", args = "[feature [on|off] | off]", open = true,
   help = "traces what a feature decides, in chat and in /arl report",
   fn = function(rest)
     if rest == "" then
@@ -230,12 +230,22 @@ Builtin({ name = "debug", args = "[feature | off]", open = true,
       ARLE:Print("tracing off.")
       return
     end
+    -- "/arl debug <feature> on|off" sets it; "/arl debug <feature>" flips it.
+    local want
+    local name, word = rest:match("^(.-)%s+(%S+)$")
+    word = word and word:lower()
+    if name and name ~= "" and (word == "on" or word == "off") then
+      rest, want = name, word == "on"
+    end
     local info = ARLE:FindModule(rest)
     if not info then
       ARLE:Print("No feature matches \"" .. rest .. "\". /arl list shows them.")
       return
     end
-    local on = not D:Tracing(info.id)
+    local on = want
+    if on == nil then
+      on = not D:Tracing(info.id)
+    end
     D:SetTracing(info.id, on)
     ARLE:Print(info.title .. ": tracing " .. (on and "|cff73e673on|r (lines in chat and in /arl report)" or "off") .. ".")
   end })

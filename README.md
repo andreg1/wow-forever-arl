@@ -54,7 +54,7 @@ Officers and the Guild Master also get **Officer Tools**: who in the guild runs 
 When a feature hits an error, ARL says so once in chat. A feature that keeps failing turns itself off, so it can't slow the game down.
 - `/arl errors` lists what was caught on this character.
 - `/arl report` opens a window with everything needed to fix it: versions, each feature's state, the errors and the trace. Click **Select all**, press Ctrl+C, and paste it to us.
-- `/arl debug <feature>`: for "it didn't do what I expected" without an error. It shows what the feature decides, in chat and in the report. Run it again to turn it off.
+- `/arl debug <feature>` (or `/arl debug <feature> on` / `off`): for "it didn't do what I expected" without an error. It shows what the feature decides, in chat and in the report. Run it again (or add `off`) to turn it off.
 
 ## Coming from the standalone addons
 
