@@ -1,15 +1,15 @@
 ## Interface: 16001, 120105, 120107
 ## Title: ARL Extensions: Quality of Life
-## Notes: Sleeping Bag reminders, XP Food, Fishing Pole Alert, Spec Gear Swap, LFG Role Filter, Leveling BiS Spec, Auto Uprank, Quick Loot, Loot Sparkles, Buff Back, Layer Bridge, Share Location, PallyPower Auto-Hide, Soulstone Reminder, Auto Mail, Ready Warnings, Bag Value and the Tier 0.5 Guide.
+## Notes: Sleeping Bag reminders, XP Food, Fishing Pole Alert, Spec Gear Swap, LFG Role Filter, Leveling BiS Spec, Auto Uprank, Quick Loot, Loot Sparkles, Buff Back, Layer Bridge, Share Location, PallyPower Auto-Hide, Soulstone Reminder, Auto Mail, Ready Warnings, Bag Value, the Tier 0.5 Guide and the GPH Tracker.
 ## Author: aredpanda, andreg1
-## Version: 0.28.5
+## Version: 0.29.0
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions
 ## OptionalDeps: ForeverLevelingBiS, AutoLayer, LayerSwap, LayerAnarchy, ForeverLayerHop, VoidLayer, PallyPower, Auctionator, EllesmereUIBags, ElvUI
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: QoL
 ## X-ARLE-Group: QualityOfLife
-## X-ARLE-Features: SleepingBag, XPFood, FishingPoleAlert, SpecGearSwap, LFGRoleFilter, LevelingBiSSpec, AutoUprank, QuickLoot, LootSparkles, BuffBack, LayerBridge, ShareLocation, PallyPowerHide, SoulstoneReminder, AutoMail, ReadyWarnings, BagValue, Tier05Guide
+## X-ARLE-Features: SleepingBag, XPFood, FishingPoleAlert, SpecGearSwap, LFGRoleFilter, LevelingBiSSpec, AutoUprank, QuickLoot, LootSparkles, BuffBack, LayerBridge, ShareLocation, PallyPowerHide, SoulstoneReminder, AutoMail, ReadyWarnings, BagValue, Tier05Guide, GPHTracker
 ## X-ARLE-Feature-SleepingBag: title=Sleeping Bag; cmd=bag; default=off; replaces=ForeverSleepingBag
 ## X-ARLE-Feature-XPFood: title=XP Food; cmd=food; default=off; replaces=ForeverSnackTrack
 ## X-ARLE-Feature-FishingPoleAlert: title=Fishing Pole Alert; cmd=fish; default=off; replaces=FishingPoleAlert
@@ -28,6 +28,7 @@
 ## X-ARLE-Feature-ReadyWarnings: title=Ready Warnings; cmd=ready; default=off
 ## X-ARLE-Feature-BagValue: title=Bag Value; cmd=worth; default=off
 ## X-ARLE-Feature-Tier05Guide: title=Tier 0.5 Guide; cmd=t05; default=off
+## X-ARLE-Feature-GPHTracker: title=GPH Tracker; cmd=gph; default=off
 
 SleepingBag.lua
 XPFood.lua
@@ -58,3 +59,6 @@ BagValue.lua
 Tier05\Data.lua
 Tier05\UI.lua
 Tier05\Feature.lua
+GPHTracker\Session.lua
+GPHTracker\UI.lua
+GPHTracker\Feature.lua

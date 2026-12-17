@@ -107,10 +107,12 @@ local function Compact(today)
   np = out
 end
 
+-- "%.0f", not "%d": WoW's format("%d") throws on numbers past 2^31 ("integer overflow attempting to store"),
+-- and a joke listing at 9,999,999g 99s 99c is 99999999999 copper. (It broke a day's fold at every login.)
 local parts = {}
 local function Encode()
   for i = 1, np do
-    parts[i] = ("%d:%d:%s"):format(D[i], Pr[i], Q[i] and tostring(Q[i]) or "")
+    parts[i] = ("%.0f:%.0f:%s"):format(D[i], Pr[i], Q[i] and ("%.0f"):format(Q[i]) or "")
   end
   for i = np + 1, #parts do
     parts[i] = nil
@@ -292,6 +294,7 @@ function H.TooltipLine(id)
   local now = H.Store().lo[id]
   if now then
     local pct = math.floor((now - u) / u * 100 + (now < u and -0.5 or 0.5))
+    pct = math.max(-100, math.min(pct, 99999)) -- (%d overflows past 2^31: a joke listing over a copper price)
     text = text .. (" · today %s %+d%%"):format(U.Money(now), pct)
   end
   return text
