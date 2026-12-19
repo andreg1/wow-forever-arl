@@ -428,7 +428,7 @@ function Kit.Rule(parent, alpha)
   local t = parent:CreateTexture(nil, "ARTWORK")
   t:SetHeight(1)
   t:SetColorTexture(1, 1, 1, alpha or 0.1)
-  return t
+  return Skin.Pixel(t)
 end
 
 -- A feature's movable box, kept where the player drags it: the centre's
@@ -717,6 +717,7 @@ function Kit.Panel(def, spec)
     tex:SetPoint("TOPRIGHT", -E, -E)
     tex:SetHeight(band)
     tex:SetColorTexture(0, 0, 0, 0.35)
+    Skin.Pixel(tex)
     f.rule = Kit.Rule(f, 0.08)
     f.rule:SetPoint("TOPLEFT", tex, "BOTTOMLEFT")
     f.rule:SetPoint("TOPRIGHT", tex, "BOTTOMRIGHT")

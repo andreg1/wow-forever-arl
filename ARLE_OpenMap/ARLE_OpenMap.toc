@@ -3,6 +3,7 @@
 ## Notes: Sharer Markers: guildmates and friends who share where they are show as diamonds with names on OpenMap, apart from your group.
 ## Author: aredpanda, andreg1
 ## Version: 0.35.0
+## IconTexture: Interface\AddOns\ARLExtensions\Media\Icon
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions, OpenMap
 ## LoadOnDemand: 1

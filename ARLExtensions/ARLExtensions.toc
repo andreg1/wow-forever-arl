@@ -6,7 +6,7 @@
 ## SavedVariables: ARLExtensionsDB
 ## SavedVariablesPerCharacter: ARLExtensionsCharDB
 ## OptionalDeps: EllesmereUI, ElvUI
-## IconTexture: Interface\Icons\INV_Misc_Gear_01
+## IconTexture: Interface\AddOns\ARLExtensions\Media\Icon
 ## AddonCompartmentFunc: ARLExtensions_OnAddonCompartmentClick
 
 Core\Init.lua

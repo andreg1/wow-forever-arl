@@ -1366,16 +1366,20 @@ function ARLE:CreatePanel()
     -- In the title band, as Leveling BiS's: the addon's icon 10 px in, the
     -- title 7 px after it, in the softened gold.
     local mid = -(Skin.EDGE + Skin.TITLE_H / 2)
-    -- (Leveling BiS's Settings panel icon, W.PanelIcon: its cog sign in the accent)
+    -- (the addon's icon, as Leveling BiS's main window has its emblem there:
+    -- the guild's Discord server icon, Media/Icon, made by make icon)
     local icon = main:CreateTexture(nil, "OVERLAY")
-    icon:SetSize(18, 18)
+    icon:SetSize(20, 20)
     icon:SetPoint("LEFT", main, "TOPLEFT", Skin.EDGE + 10, mid)
-    icon:SetTexture(Skin.MEDIA .. "PanelSettings")
-    icon:SetVertexColor(Skin:Accent())
+    icon:SetTexture(Skin.MEDIA .. "Icon")
     title:SetPoint("LEFT", icon, "RIGHT", 7, 0)
     title:SetTextColor(Skin:TitleColor())
   else
-    title:SetPoint("TOPLEFT", 16, main.stock and -6 or -14)
+    local icon = main:CreateTexture(nil, "OVERLAY")
+    icon:SetSize(16, 16)
+    icon:SetPoint("TOPLEFT", 10, main.stock and -4 or -12)
+    icon:SetTexture(Skin.MEDIA .. "Icon")
+    title:SetPoint("LEFT", icon, "RIGHT", 5, 0)
   end
   title:SetText(self.title .. (self.version and ("  |cff888888v" .. self.version .. "|r") or ""))
   if main.stock and main.TitleText then

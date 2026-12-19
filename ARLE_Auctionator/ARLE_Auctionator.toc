@@ -3,6 +3,7 @@
 ## Notes: The ARL tab on the auction house: currencies (Prize Tickets, Merchant's Favor), deals (under vendor price, or well under the usual price) with price history charts, professions (craft profits, recipes, gathering), reputations (the Darkmoon Faire, your supply camp), gear upgrades for your characters (scored by Forever Leveling BiS), and a buy plan window bought with Buy next. Scans are Auctionator's.
 ## Author: aredpanda, andreg1
 ## Version: 0.35.0
+## IconTexture: Interface\AddOns\ARLExtensions\Media\Icon
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions, Auctionator, ItemTree, QuestieDB
 ## OptionalDeps: ForeverLevelingBiS

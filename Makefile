@@ -6,6 +6,12 @@
 #   make publish-local   copy ARLExtensions and every ARLE_* pack into your AddOns folder
 #   make                 package + publish-local (rebuild while working on a change)
 #   make patch|minor|major   bump ## Version in every toc, then package + publish-local
+#   make icon            the addon's icon from the guild's Discord server icon (found in this
+#                        machine's Discord / Vesktop caches, server id in tools/discord-guild.txt),
+#                        then, if it changed, a patch version pushed and released (tools/discord_icon.py;
+#                        needs python3 + Pillow, git and gh). make icon NORELEASE=1 only updates the file;
+#                        DISCORD_GUILD=<id> or DISCORD_INVITE=<code> override the server; ICON_NOTES=<file>
+#                        gives the release its notes.
 #
 # Versioning rules are in AGENTS.md ("Versioning").
 #
@@ -26,7 +32,19 @@ TAR_ARGS := -a -cf $(ZIP) -s ,^LICENSE$$,ARLExtensions/LICENSE, $(PACKS) LICENSE
 
 .DEFAULT_GOAL := all
 .ONESHELL:
-.PHONY: all help setup package publish-local patch minor major
+.PHONY: all help setup package publish-local patch minor major icon
+
+# `make icon`: the server (default: tools/discord-guild.txt) and whether to release.
+DISCORD_GUILD ?=
+DISCORD_INVITE ?=
+NORELEASE ?=
+ICON_NOTES ?=
+ICON_ARGS := $(if $(DISCORD_GUILD),--guild $(DISCORD_GUILD)) $(if $(DISCORD_INVITE),--invite $(DISCORD_INVITE)) $(if $(NORELEASE),--no-release) $(if $(ICON_NOTES),--notes $(ICON_NOTES))
+
+# One Python script for both systems.
+PYTHON ?= $(if $(filter Windows_NT,$(OS)),python,python3)
+icon:
+	@$(PYTHON) tools/discord_icon.py $(ICON_ARGS)
 
 all: package publish-local
 

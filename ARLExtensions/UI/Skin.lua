@@ -113,6 +113,18 @@ local function ArlAccent()
   return ARL.gold[1], ARL.gold[2], ARL.gold[3]
 end
 
+-- A 1-unit line or edge drawn on whole pixels: at a UI scale that isn't 1,
+-- a line sitting between two pixels was smeared over both (the /arl title
+-- band's rule showed 2 px while the widgets' showed 1, 0.35.1).
+local function Pixel(tex)
+  if tex.SetSnapToPixelGrid then
+    tex:SetSnapToPixelGrid(true)
+    tex:SetTexelSnappingBias(0)
+  end
+  return tex
+end
+Skin.Pixel = Pixel
+
 local function Fill(tex, color)
   tex:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
 end
@@ -137,6 +149,7 @@ local function Flat(frame, color, layer)
       t:SetHeight(h)
     end
     t:SetColorTexture(rgba[1], rgba[2], rgba[3], rgba[4] or 1)
+    Pixel(t)
     edges[#edges + 1] = t
   end
   Edge("TOPLEFT", "TOPRIGHT", nil, 1)
@@ -237,6 +250,8 @@ function Skin:CreateWindow(name, parent)
     rule:SetPoint("TOPRIGHT", band, "BOTTOMRIGHT")
     rule:SetHeight(1)
     rule:SetColorTexture(1, 1, 1, 0.08)
+    Pixel(rule)
+    Pixel(band)
     frame.arl = true
   elseif not frame.stock and frame.SetBackdrop then
     frame:SetBackdrop({

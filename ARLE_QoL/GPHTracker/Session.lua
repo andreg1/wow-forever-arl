@@ -55,9 +55,23 @@ local CONSUMABLE_CLASS = { [0] = true, [5] = true, [6] = true }
 
 local autoValues = {
   { value = "off", label = "No" },
-  { value = "dungeons", label = "When I enter a dungeon" },
-  { value = "instances", label = "When I enter a dungeon or raid" },
+  { value = "dungeons", label = "In dungeons" },
+  { value = "instances", label = "In dungeons and raids" },
 }
+local whenValues = {
+  { value = "action", label = "At the first kill or loot" },
+  { value = "enter", label = "As soon as I enter" },
+}
+local groupValues = {
+  { value = "full", label = "In a full group" },
+  { value = "group", label = "In any group" },
+  { value = "any", label = "Solo or in a group" },
+}
+local FULL_GROUP = 5 -- members a full party has (a raid counts from there too)
+
+local function AutoOff(def)
+  return (def.db.autoStart or "off") == "off"
+end
 
 local valueValues = {
   { value = "best", label = "The higher of auction and vendor" },
@@ -82,8 +96,16 @@ local F = {
   options = {
     { type = "info", text = function(def) return def:GetStatus() end },
     { type = "header", label = "Sessions" },
-    { key = "autoStart", type = "select", label = "Start a session and show the widget", values = autoValues,
-      default = "off", cmd = "auto" },
+    { key = "autoStart", type = "select", label = "Start a session by itself", values = autoValues,
+      default = "dungeons", cmd = "auto" },
+    { key = "autoWhen", type = "select", label = "When it starts", values = whenValues, default = "action",
+      cmd = "autowhen", disabled = AutoOff,
+      tooltip = "At the first kill or loot: walking in to look around, or to reset the dungeon, starts nothing. "
+        .. "As soon as I enter: the clock starts at the door." },
+    { key = "autoGroup", type = "select", label = "Only when I'm", values = groupValues, default = "full",
+      cmd = "autogroup", disabled = AutoOff,
+      tooltip = "In a full group: five players (or a raid). Until the group fills, the next kill or loot checks "
+        .. "again." },
     { key = "autoStop", type = "boolean", label = "Stop and save it once I've left (after 5 minutes outside)",
       default = true, cmd = "autostop", disabled = function(def) return (def.db.autoStart or "off") == "off" end,
       tooltip = "A run back as a ghost, or leaving to reset the dungeon, doesn't end it. Back inside the same "
@@ -621,6 +643,16 @@ function G.OnMoneyLine(text)
   end
 end
 
+-- Whether a loot line is the player's own ("You receive loot: ...").
+function G.IsOwnLoot(text)
+  text = Lib.Str(Lib.Plain(text))
+  if not text then
+    return false
+  end
+  local p = Patterns()
+  return (p.lootMulti and text:match(p.lootMulti) or p.loot and text:match(p.loot)) and true or false
+end
+
 function G.OnLootLine(text)
   text = Lib.Str(Lib.Plain(text))
   if not text or not G.Running() then
@@ -886,8 +918,52 @@ function G.CheckZone()
   local want = F.db.autoStart or "off"
   local fits = inInstance and (kind == "party" or (kind == "raid" and want == "instances"))
   if want == "off" or not fits or inside then
+    G.pending = nil
     return
   end
+  -- (0.35.1: by default it waits for the first kill or loot, and for the
+  -- group the settings ask for: G.Trigger)
+  G.pending = { instance = mapID, zone = Lib.Str(name) or Place() }
+  if F.db.autoWhen ~= "enter" or not G.GroupFits() then
+    F:Debug("in %s: a session starts at the first kill or loot%s", G.pending.zone,
+      G.GroupFits() and "" or " once the group fits the setting")
+    return
+  end
+  G.StartPending("entered")
+end
+
+-- The group the settings ask for (autoGroup): full (5 or a raid), any, or solo too.
+function G.GroupFits()
+  local want = F.db.autoGroup or "full"
+  if want == "any" then
+    return true
+  end
+  if not IsInGroup() then
+    return false
+  end
+  return want == "group" or IsInRaid() or (tonumber((Lib.Call(GetNumGroupMembers))) or 0) >= FULL_GROUP
+end
+
+-- A kill or loot in the dungeon (or entering it, autoWhen "enter"): the
+-- waiting session starts, when the group fits.
+function G.Trigger(why)
+  if not G.pending then
+    return
+  end
+  if not G.GroupFits() then
+    F:Debug("%s in %s, but the group doesn't fit (%s): no session yet", why, G.pending.zone,
+      F.db.autoGroup or "full")
+    return
+  end
+  G.StartPending(why)
+end
+
+function G.StartPending(why)
+  local p = G.pending
+  if not p then
+    return
+  end
+  local s = F.char.session
   if s and not s.auto then
     if not warnedManual then
       warnedManual = true
@@ -896,10 +972,12 @@ function G.CheckZone()
     end
     return
   end
+  G.pending = nil
   if s then
     G.Stop("another dungeon", s.left)
   end
-  G.New({ auto = true, instance = mapID, zone = Lib.Str(name) or Place() })
+  F:Debug("session started in %s (%s)", p.zone or "?", why)
+  G.New({ auto = true, instance = p.instance, zone = p.zone })
   if G.UI then
     G.UI.Show(true)
   end

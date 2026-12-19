@@ -3,6 +3,7 @@
 ## Notes: New in Forever stars, Sub-Quest Filter, Rare Objectives alerts, Quest Search and Quest Chain Tooltips, for Questie and QuestieDB.
 ## Author: aredpanda, andreg1
 ## Version: 0.35.0
+## IconTexture: Interface\AddOns\ARLExtensions\Media\Icon
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions, QuestieDB
 ## OptionalDeps: Questie

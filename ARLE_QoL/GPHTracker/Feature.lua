@@ -62,12 +62,35 @@ function F:OnEnable()
   G.Wake()
   G.ClearExchange()
 
+  -- 0.35.1: auto-start in dungeons is on for everyone once (it was off by
+  -- default; it now waits for the first kill or loot, in a full group).
+  if not self.db.autoStartSeen then
+    self.db.autoStartSeen = true
+    if (self.db.autoStart or "off") == "off" then
+      self.db.autoStart = "dungeons"
+    end
+  end
+  G.pending = nil
+  -- (a kill or loot in the dungeon starts a waiting session first, so that
+  -- loot counts: G.Trigger)
   self:On("CHAT_MSG_LOOT", function(_, _, text)
+    if G.pending and G.IsOwnLoot and G.IsOwnLoot(text) then
+      G.Trigger("loot")
+    end
     G.OnLootLine(text)
   end)
   self:On("CHAT_MSG_MONEY", function(_, _, text)
+    G.Trigger("coin")
     G.OnMoneyLine(text)
   end)
+  self:On("LOOT_OPENED", function()
+    G.Trigger("loot")
+  end)
+  for _, event in ipairs({ "PARTY_KILL", "BOSS_KILL", "ENCOUNTER_END" }) do
+    self:On(event, function()
+      G.Trigger("kill")
+    end)
+  end
   self:On("QUEST_TURNED_IN", function(_, _, _, _, money)
     money = Lib.Plain(money)
     if type(money) == "number" and money > 0 and F.db.quest ~= false then
@@ -202,7 +225,12 @@ function F:GetStatus()
   local widget = G.UI and G.UI.Shown() and "widget shown" or "widget hidden (/arl gph)"
   local auto = F.db.autoStart or "off"
   local autoText = auto == "off" and "no auto-start"
-    or (auto == "dungeons" and "starts in dungeons" or "starts in dungeons and raids")
+    or ((auto == "dungeons" and "starts in dungeons" or "starts in dungeons and raids")
+      .. (F.db.autoWhen ~= "enter" and " at the first kill or loot" or "")
+      .. (({ full = ", full group", group = ", in a group", any = "" })[F.db.autoGroup or "full"] or ""))
+  if G.pending then
+    autoText = autoText .. " (waiting in " .. (G.pending.zone or "the dungeon") .. ")"
+  end
   local prices = "Auctionator prices"
   if not s then
     local n = #G.History()
