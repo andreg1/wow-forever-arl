@@ -143,8 +143,8 @@ local pump
 local Answered
 
 local function Search(l)
-  if P.Busy() or ns.GearScan.Busy() then
-    return -- (ARL's own scan answers first)
+  if P.Busy() then
+    return -- (ARL's own scan answers first; the gear scan only reads what the game already sent)
   end
   local okReady, ready = pcall(AH.IsThrottledMessageSystemReady)
   if okReady and ready == false then
@@ -161,9 +161,13 @@ local function Search(l)
         l.browsed = true
         step, cur, offer = "browse", l, nil
         sent.at = GetTime()
+        ns.Trace("buy: browsing for %s (no item key seen yet)", LineName(l))
       elseif l.browsed then
+        ns.Trace("buy: %s: every item key searched", LineName(l))
         cur = l
         Answered(nil)
+      else
+        ns.Trace("buy: %s: waiting for the item's name", LineName(l))
       end
       return
     end
@@ -171,6 +175,7 @@ local function Search(l)
   if pcall(AH.SendSearchQuery, key, sorts, true) then
     step, cur, offer = "search", l, nil
     sent.at, sent.tries = GetTime(), sent.tries + 1
+    ns.Trace("buy: searching %s (try %d)", LineName(l), sent.tries)
   end
 end
 
@@ -210,8 +215,17 @@ local function ItemOffer(l, key)
     local okR, r = pcall(AH.GetItemSearchResultInfo, key, i)
     -- (an auction with no buyout is bid only: a bid isn't a purchase, it's never placed)
     local buyout = okR and type(r) == "table" and U.Plain(r.buyoutAmount)
-    if buyout and l.variant and ns.Gear.VariantKey(U.Plain(r.itemLink)) ~= l.variant then
-      buyout = nil -- (another variant of the item: other stats)
+    if buyout and l.variant then
+      -- another variant of the item has other stats: the same variant (item, suffix, bonuses), or the same full
+      -- name ("... of the Bear") when the two links are written differently
+      local link = U.Plain(r.itemLink)
+      local same = ns.Gear.VariantKey(link) == l.variant
+      if not same and l.name and type(link) == "string" then
+        same = ((C_Item and C_Item.GetItemInfo or GetItemInfo)(link)) == l.name
+      end
+      if not same then
+        buyout = nil
+      end
     end
     if buyout and buyout > 0 and not P.Owned(r) then
       local qty = U.Plain(r.quantity) or 1
@@ -260,12 +274,6 @@ ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(_, key)
   end
 end)
 
--- A browse for a gear line came back: its item keys are known now (GearScan read them), search them.
-ns.On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
-  if step == "browse" and cur and ns.GearScan.HasKeys(cur) then
-    step, cur = "idle", nil
-  end
-end)
 
 -------------------------------------------------------------------------------
 -- Buying
@@ -412,7 +420,8 @@ pump = ns.Pump(0.25, function()
       return false
     end
     Search(l)
-  elseif step == "browse" and now - sent.at > SEARCH_WAIT then
+  elseif step == "browse" and (ns.GearScan.HasKeys(cur) or now - sent.at > SEARCH_WAIT) then
+    -- (a browse for a gear line came back, its keys read by GearScan: search them; or it never came)
     step, cur = "idle", nil
   elseif step == "search" and now - sent.at > SEARCH_WAIT then
     if sent.tries >= SEARCH_TRIES then

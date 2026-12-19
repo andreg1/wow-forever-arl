@@ -224,10 +224,13 @@ local function Begin(ours)
   Changed()
 end
 
--- The replica is there: ours (asked for), or another addon's.
+-- The replica is there: ours (asked for), or another addon's. The game also says so again whenever the data of
+-- an item in it loads (reading the rows asks for thousands), so a replica nobody asked for is only read when a new
+-- one could exist at all: 15 minutes after the last one read (0.32.1: re-reading it on every item load kept the
+-- scan busy for good, and Buy next waited on it).
 ns.On("REPLICATE_ITEM_LIST_UPDATE", function()
   if not scan then
-    if not (ns.F._active and ns.Get("upOtherScans")) then
+    if not (ns.F._active and ns.Get("upOtherScans")) or S.Wait() > 0 then
       return
     end
     Begin(false)
