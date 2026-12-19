@@ -353,7 +353,7 @@ function Skin:CloseButton(parent, onClick)
   for i, angle in ipairs({ 45, -45 }) do
     local t = b:CreateTexture(nil, "OVERLAY")
     t:SetTexture(WHITE)
-    t:SetSize(11, 1.5)
+    t:SetSize(13, 1.5) -- (about 9 px across at 45 degrees, as Leveling BiS's 10 px cross)
     t:SetPoint("CENTER")
     t:SetRotation(math.rad(angle))
     t:SetVertexColor(0.75, 0.75, 0.75)

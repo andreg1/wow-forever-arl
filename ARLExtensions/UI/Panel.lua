@@ -96,7 +96,16 @@ local function GroupHeader(index)
   h = CreateFrame("Frame", nil, listChild)
   h:SetHeight(GROUP_H)
   h.label = Text(h, "GameFontNormal")
-  h.label:SetPoint("BOTTOMLEFT", 6, 4)
+  if Skin:IsOwn() then
+    -- As Leveling BiS's list sections: a 3 x 14 accent marker, the name in
+    -- white 7 px after it, no rule.
+    h.marker = h:CreateTexture(nil, "ARTWORK")
+    h.marker:SetSize(3, 14)
+    h.marker:SetPoint("BOTTOMLEFT", 6, 4)
+    h.label:SetPoint("LEFT", h.marker, "RIGHT", 7, 0)
+  else
+    h.label:SetPoint("BOTTOMLEFT", 6, 4)
+  end
   h.note = Text(h, "GameFontDisableSmall")
   h.note:SetPoint("LEFT", h.label, "RIGHT", 6, 0)
   h.line = h:CreateTexture(nil, "ARTWORK")
@@ -264,8 +273,14 @@ local function RefreshList(groups)
     h:SetPoint("TOPLEFT", 0, -y)
     h:SetPoint("RIGHT")
     h.label:SetText(group.label)
-    h.label:SetTextColor(ar, ag, ab)
-    h.line:SetColorTexture(ar, ag, ab, 0.35)
+    if h.marker then
+      h.marker:SetColorTexture(ar, ag, ab, 1)
+      h.label:SetTextColor(1, 1, 1)
+      h.line:Hide()
+    else
+      h.label:SetTextColor(ar, ag, ab)
+      h.line:SetColorTexture(ar, ag, ab, 0.35)
+    end
     if not group.installed then
       h.note:SetText("not installed")
     elseif not group.loaded then
