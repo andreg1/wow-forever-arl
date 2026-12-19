@@ -49,17 +49,21 @@ local F = {
   group = "Auctionator",
   extends = "Auctionator",
   command = "ah",
-  commandHelp = "the ARL tab on the auction house: reputations, currencies, professions, deals",
+  commandHelp = "the ARL tab on the auction house: reputations, currencies, professions, deals, upgrades",
   mainHelp = "status and settings",
   commands = {},
   description = "The ARL tab on the auction house. Currencies: Prize Tickets and Merchant's Favor, both ways. "
     .. "Deals: auctions under the vendor price, or well under their usual price, checked live before you buy, and "
     .. "every scanned item's price history. Professions: what your crafts earn, recipes worth buying, gathering. "
-    .. "Reputations: the cheapest Darkmoon Faire and supply camp reputation, with a plan and its hand-in order.",
+    .. "Reputations: the cheapest Darkmoon Faire and supply camp reputation, with a plan and its hand-in order. "
+    .. "Upgrades: the cheapest gear upgrades for you or any of your characters, scored by Forever Leveling BiS, "
+    .. "with a budget plan bought with Buy next.",
   pages = {
     { key = "costs", label = "Costs", notes = "What a plan counts as free, and which crafts it prices." },
     { key = "prices", label = "Prices", notes = "Where prices come from, the auction house's cut, the buy list." },
     { key = "deals", label = "Deals", notes = "When an auction well under its usual price counts as a resale deal." },
+    { key = "upgrades", label = "Upgrades", notes = "Gear upgrades: what's suggested and how it's ranked. The stat "
+      .. "weights are Forever Leveling BiS's: change them there." },
   },
   options = {
     { type = "info", text = function(def) return def:GetStatus() end },
@@ -101,6 +105,33 @@ local F = {
       default = 30, values = Values({ 20, 30, 40, 50 }, "%d%%") },
     { key = "dealSafety", type = "select", page = "deals", label = "Resale: still earns, after the cut",
       default = 15, values = Values({ 10, 15, 25, 40 }, "%d%%") },
+    { type = "info", page = "upgrades", text = function()
+      if not (ns.Gear and ns.Gear.FLB()) then
+        return "|cffff8080Upgrades need Forever Leveling BiS (version with spec lines): it decides how big an "
+          .. "upgrade is.|r"
+      end
+      return "Upgrades are scored with Forever Leveling BiS's stat weights for your spec lines, the same numbers as "
+        .. "its tooltips. To fine-tune them, change the weights in Forever Leveling BiS."
+    end },
+    { type = "button", page = "upgrades", label = "Open Forever Leveling BiS's settings", nocmd = true,
+      desc = "where its stat weights and spec lines are changed", run = function()
+        if not ns.Gear.OpenFLB() then
+          ns.Print("Forever Leveling BiS isn't loaded.")
+        end
+      end },
+    { key = "upMinGain", type = "select", page = "upgrades", label = "Smallest upgrade to show", default = 2,
+      values = Values({ 0, 1, 2, 5, 10 }, "%d%%"), tooltip = "Also the box in the Upgrades view. An empty slot "
+      .. "always shows." },
+    { key = "upRich", type = "boolean", page = "upgrades", label = "Rank by the biggest upgrade",
+      default = false, tooltip = "Off: the most upgrade per gold first. Your max price is a ceiling either way." },
+    { key = "upVendorBack", type = "boolean", page = "upgrades", label = "Count what a vendor pays back",
+      default = false, tooltip = "Per gold, an item costs its price minus what a vendor pays for it later." },
+    { key = "upStrictArmor", type = "boolean", page = "upgrades", label = "Only my class's best armor type",
+      default = true, tooltip = "Plate for a level 40+ warrior or paladin, mail for a level 40+ hunter or shaman. "
+      .. "Cloaks, rings, necks and trinkets are always shown." },
+    { key = "upOtherScans", type = "boolean", page = "upgrades", label = "Read other addons' full scans",
+      default = true, tooltip = "Auctionator's Full Scan (or any addon's) feeds the Upgrades view too: one scan "
+      .. "for both." },
   },
 }
 ns.F, ns.ARLE, ns.Lib = F, ARLE, Lib
@@ -112,7 +143,7 @@ ns.version = ARLE.version or "?"
 -- Settings: this character's (self.db), defaults from the options above
 -------------------------------------------------------------------------------
 
-ns.DEFAULTS = {}
+ns.DEFAULTS = { upMaxPrice = 0 } -- (set in the Upgrades view only)
 for _, opt in ipairs(F.options) do
   if opt.key then
     ns.DEFAULTS[opt.key] = opt.default

@@ -9,7 +9,9 @@
 --                the recipes read from its trade skill windows;
 --   self.shared  every character's: prices (per realm and side), the price
 --                history, quest counts learned in game, vendor prices seen at
---                merchants, hidden deals. All in SHARED_ONLY (Core/DB.lua).
+--                merchants, hidden deals; the Upgrades view's characters
+--                (gearChars), gear scan (gearOffers) and its time (gearMeta).
+--                All in SHARED_ONLY (Core/DB.lua).
 -- The old Darkmoon feature's learned ticket counts and the old Snipes' hidden
 -- items are copied over once.
 local _, ns = ...
@@ -21,6 +23,7 @@ local F = ns.F
 
 local SHARED = { -- the shared tables, by the name the code reads them under (ns.db.<name>)
   realms = "prices", history = "priceHistory", learned = "learned", vendor = "vendorPrices", hidden = "hiddenDeals",
+  gearChars = "gearChars", gearOffers = "gearOffers", gearMeta = "gearMeta",
 }
 
 -- The old features' data (ids DarkmoonTickets and Snipes, account wide), copied once.
@@ -60,7 +63,8 @@ function F:OnBind()
     view[name] = self.shared[key]
   end
   ns.db = view
-  ns.char = ns.Merge(self.char, { view = "coins", sub = {}, goals = {}, budgets = {}, recipes = {}, sort = {} })
+  ns.char = ns.Merge(self.char, { view = "coins", sub = {}, goals = {}, budgets = {}, recipes = {}, sort = {},
+    upAhead = 0 })
   ImportOld(self.shared)
 end
 
@@ -112,10 +116,13 @@ function F:OnEnable()
   HookTooltips()
   ns.Fire("LOGIN") -- (a new day folded into the price history; Auctionator's update callback, once)
   ns.Tab.SetActive(true)
-  -- /arl dmf, as before the port: where and when the Faire is (also /arl ah dmf)
+  -- /arl dmf, as before the port: where and when the Faire is (also /arl ah dmf); /arl upgrades, the Upgrades
+  -- view's window (also /arl ah upgrades)
+  local TOP = { dmf = "where and when the Darkmoon Faire is",
+    upgrades = "gear upgrades on the auction house for you or your characters (Forever Leveling BiS's numbers)" }
   for _, c in ipairs(self.commands) do
-    if c.name == "dmf" then
-      self:Command({ name = "dmf", help = "where and when the Darkmoon Faire is", fn = function(rest)
+    if TOP[c.name] then
+      self:Command({ name = c.name, help = TOP[c.name], fn = function(rest)
         c.run(self, rest)
       end })
     end
@@ -138,6 +145,10 @@ function F:GetStatus()
   if busy then
     local pr = ns.Prices.progress
     return ("Active · %s: %d / %d"):format(busy, pr.done, math.max(pr.total, pr.done))
+  end
+  if ns.GearScan.Busy() then
+    local what, done, total = ns.GearScan.Progress()
+    return ("Active · gear scan: %s %d / %d"):format(what, done, total)
   end
   if ns.Buyer.Active() then
     return "Active · buying: " .. (ns.Buyer.Note() or "press Buy next")
@@ -178,6 +189,15 @@ function F:ReportDetails()
         return k
       end)()),
   }
+  local flb = ns.Gear.FLB()
+  local chars = 0
+  for _ in pairs(ns.db.gearChars) do
+    chars = chars + 1
+  end
+  local at = ns.GearScan.At()
+  lines[#lines + 1] = ("Upgrades: Forever Leveling BiS %s · %d characters · %d pieces of gear, scanned %s"):format(
+    flb and ("API v" .. tostring(flb.version)) or "missing", chars, ns.GearScan.Count(),
+    at > 0 and (ns.U.Ago(time() - at) .. " ago") or "never")
   local buy = ns.Buyer.Lines()
   if #buy > 0 then
     lines[#lines + 1] = ("Buy list: %d lines · %s"):format(#buy, tostring(ns.Buyer.Note() or "-"))
