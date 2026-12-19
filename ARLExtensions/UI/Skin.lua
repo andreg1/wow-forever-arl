@@ -609,6 +609,137 @@ function Skin:BareSign(parent, file, size)
   return b
 end
 
+-- Leveling BiS's slider (W.Slider, Modern): 20 tall, a 6 px track in the
+-- field colour, the filled part in the accent (4 px), a 10 x 16 thumb in the
+-- accent with a dark 1px edge; drag it, click the track, or turn the mouse
+-- wheel over it (a step a notch). onChange(v) while it moves, onDone(v) once
+-- it's let go (or after a wheel step). s.Set(v) shows a value. ARL theme only
+-- (Kit's callers keep their stepper in the Blizzard theme).
+function Skin:Slider(parent, width, minV, maxV, step, onChange, onDone)
+  step = step or 1
+  local s = CreateFrame("Frame", nil, parent)
+  s:SetSize(width, 20)
+  s:EnableMouse(true)
+  s:EnableMouseWheel(true)
+  s.value = minV
+  local inset = 5 -- (where the thumb's middle stops, from each end)
+  local track = CreateFrame("Frame", nil, s)
+  track:SetPoint("LEFT")
+  track:SetPoint("RIGHT")
+  track:SetHeight(6)
+  Flat(track, ARL.field)
+  local fill = track:CreateTexture(nil, "ARTWORK")
+  fill:SetHeight(4)
+  local thumb = CreateFrame("Button", nil, s)
+  thumb:SetSize(10, 16)
+  thumb:SetFrameLevel(track:GetFrameLevel() + 2)
+  Flat(thumb, { 1, 1, 1, 1, edge = { 0.04, 0.05, 0.09, 1 } }, "ARTWORK")
+  local function Paint()
+    local r, g, b = ArlAccent()
+    fill:SetColorTexture(r, g, b, 1)
+    thumb.arlBg:SetColorTexture(r, g, b, 1)
+  end
+  local function X(v)
+    return inset + (v - minV) / math.max(step, maxV - minV) * ((s:GetWidth() or width) - 2 * inset)
+  end
+  local function Place()
+    local x = X(s.value)
+    thumb:ClearAllPoints()
+    thumb:SetPoint("CENTER", s, "LEFT", x, 0)
+    fill:ClearAllPoints()
+    fill:SetPoint("LEFT", s, "LEFT", 0, 0)
+    fill:SetWidth(math.max(1, x))
+  end
+  local function Snap(v)
+    v = minV + math.floor((v - minV) / step + 0.5) * step
+    return math.max(minV, math.min(maxV, v))
+  end
+  local function ValueAt()
+    local cx = GetCursorPosition and GetCursorPosition()
+    local left = s:GetLeft()
+    if not (cx and left) then
+      return nil
+    end
+    local f = (cx / s:GetEffectiveScale() - left - inset) / math.max(1, s:GetWidth() - 2 * inset)
+    return Snap(minV + math.max(0, math.min(1, f)) * (maxV - minV))
+  end
+  local dragging
+  local function Move(v)
+    if not v or v == s.value then
+      return
+    end
+    s.value = v
+    Place()
+    if onChange then
+      onChange(v)
+    end
+  end
+  local function Stop()
+    if not dragging then
+      return
+    end
+    dragging = nil
+    s:SetScript("OnUpdate", nil)
+    if onDone then
+      onDone(s.value)
+    end
+  end
+  local function Start()
+    if s.disabled then
+      return
+    end
+    dragging = true
+    s:SetScript("OnUpdate", function() -- (only while dragging)
+      if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+        return Stop()
+      end
+      Move(ValueAt())
+    end)
+  end
+  thumb:SetScript("OnMouseDown", Start)
+  thumb:SetScript("OnMouseUp", Stop)
+  s:SetScript("OnMouseDown", function()
+    Start()
+    Move(ValueAt())
+  end)
+  s:SetScript("OnMouseUp", Stop)
+  s:SetScript("OnHide", Stop)
+  local function Wheel(_, delta)
+    if dragging or s.disabled then
+      return
+    end
+    local v = Snap(s.value + (delta > 0 and step or -step))
+    if v ~= s.value then
+      Move(v)
+      if onDone then
+        onDone(v)
+      end
+    end
+  end
+  s:SetScript("OnMouseWheel", Wheel)
+  thumb:EnableMouseWheel(true)
+  thumb:SetScript("OnMouseWheel", Wheel)
+  function s.Set(v)
+    s.value = Snap(tonumber(v) or minV)
+    Place()
+  end
+  function s.SetRange(lo, hi, st)
+    minV, maxV, step = lo, hi, st or 1
+    s.Set(s.value)
+  end
+  function s:SetEnabled(on)
+    self.disabled = not on or nil
+    self:SetAlpha(on and 1 or 0.45)
+  end
+  s.Dragging = function()
+    return dragging ~= nil
+  end
+  s:SetScript("OnSizeChanged", Place)
+  Paint()
+  Place()
+  return s
+end
+
 -- Leveling BiS's scroll bar on a template scroll frame: no arrows or track
 -- art, a 6 px thumb on a faint track.
 local SCROLL_W = 6

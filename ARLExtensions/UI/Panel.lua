@@ -28,7 +28,11 @@ local STATE_COLOR = {
   pending = { 1, 0.75, 0.3 },
   locked = { 0.85, 0.3, 0.3 },
 }
-local FIELD_H, ITEM_H = 30, 18 -- (ARL: 26, CreatePanel)
+local FIELD_H, ITEM_H = 30, 18 -- (ARL: 22, CreatePanel: Leveling BiS's 20 px rows and a gap)
+-- Settings sections, as Leveling BiS's Settings boxes (Section): the header
+-- row, the padding inside, the gap between boxes.
+local HEAD_H, BOX_PAD, BOX_GAP = 32, 8, 10
+local FOOT_BTN = 22 -- the details' foot: Reset to defaults
 
 local main, list, listChild, details, emptyText, lock
 local groupHeaders, moduleRows, fields = {}, {}, {}
@@ -40,6 +44,9 @@ local Dropdown -- defined with the details pane
 local search -- the list's search box
 local capture -- key capture frame for keybind options
 
+-- States the list marks with a warning sign (ARL theme).
+local PROBLEM = { error = true, waiting = true, conflict = true, pending = true, locked = true }
+
 local function StateColor(state)
   local c = STATE_COLOR[state] or STATE_COLOR.off
   return c[1], c[2], c[3]
@@ -48,8 +55,7 @@ end
 local Text, Check, Button = Kit.Text, Kit.Check, Kit.Button
 
 local WARN_ICON = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew"
-local ICON = "Interface\\Icons\\INV_Misc_Gear_01" -- (the toc's IconTexture)
-local TITLE_ICON = 20
+local WARN_AMBER = { 1, 0.69, 0.2 } -- Leveling BiS's warning sign's colour
 local NOTICE_H = 44
 
 -- A small warning icon with a tooltip (a setting, row or page that needs an
@@ -59,7 +65,22 @@ local function WarnIcon(parent, size)
   w:SetSize(size or 14, size or 14)
   w.tex = w:CreateTexture(nil, "OVERLAY")
   w.tex:SetAllPoints()
-  w.tex:SetTexture(WARN_ICON)
+  if Skin:IsOwn() then
+    -- (Leveling BiS's warning sign, Media/Warn, in its amber or a state's colour)
+    w.tex:SetTexture(Skin.MEDIA .. "Warn")
+    w.tex:SetVertexColor(WARN_AMBER[1], WARN_AMBER[2], WARN_AMBER[3])
+  else
+    w.tex:SetTexture(WARN_ICON)
+  end
+  function w:Tint(r, g, b)
+    if Skin:IsOwn() then
+      if r then
+        self.tex:SetVertexColor(r, g, b)
+      else
+        self.tex:SetVertexColor(WARN_AMBER[1], WARN_AMBER[2], WARN_AMBER[3])
+      end
+    end
+  end
   w:EnableMouse(true)
   w:SetScript("OnEnter", function(self)
     if self.tipTitle then
@@ -158,23 +179,31 @@ local function ModuleRow(index)
   RowMarks(row)
 
   row.check = Check(row, "ARLEListCheck" .. index)
-  row.check:SetPoint("LEFT", 8, 0)
   row.check:SetScript("OnClick", function(self)
     ARLE:SetModuleEnabled(self:GetParent().moduleId, self:GetChecked() and true or false)
   end)
-
+  row.warn = WarnIcon(row, 14)
+  row.title = Text(row, Skin:IsOwn() and "GameFontHighlightSmall" or "GameFontHighlight")
+  row.title:SetWordWrap(false)
+  if Skin:IsOwn() then
+    -- Leveling BiS's toggle row (W.ToggleRow): the name on the left, dimmed
+    -- while off; the switch on the right; its warning sign (a missing addon,
+    -- an error, a wait) just before the switch.
+    row.check:SetPoint("RIGHT", -2, 0)
+    row.warn:SetPoint("RIGHT", row.check, "LEFT", -4, 0)
+    row.title:SetPoint("LEFT", 10, 0)
+    row.title:SetPoint("RIGHT", row.warn, "LEFT", -4, 0)
+  else
+    row.check:SetPoint("LEFT", 8, 0)
+    row.warn:SetPoint("RIGHT", -4, 0)
+    row.title:SetPoint("LEFT", row.check, "RIGHT", 2, 0)
+    row.title:SetPoint("RIGHT", row.warn, "LEFT", -6, 0)
+  end
+  -- (the state's colour, Blizzard theme: a dot; ARL shows it with the sign)
   row.dot = row:CreateTexture(nil, "ARTWORK")
   row.dot:SetSize(6, 6)
   row.dot:SetPoint("RIGHT", -8, 0)
   row.dot:SetColorTexture(1, 1, 1, 1)
-
-  row.warn = WarnIcon(row, 14)
-  row.warn:SetPoint("RIGHT", -4, 0)
-
-  row.title = Text(row, Skin:IsOwn() and "GameFontHighlightSmall" or "GameFontHighlight")
-  row.title:SetPoint("LEFT", row.check, "RIGHT", 2, 0)
-  row.title:SetPoint("RIGHT", row.dot, "LEFT", -6, 0)
-  row.title:SetWordWrap(false)
 
   row:SetScript("OnClick", function(self)
     selected, selectedPage = self.moduleId, nil
@@ -306,14 +335,23 @@ local function RefreshList(groups)
       row.check:SetChecked(info.enabled and not blocked)
       row.check:SetEnabled(not blocked)
       row.blocked = blocked
+      local trouble = PROBLEM[info.state] and info.enabled
       if blocked then
         row.warn:Set(NeedsText(info.missing, info.missingWhy))
+        row.warn:Tint()
+      elseif arl and trouble then
+        row.warn:Set(info.title, info.status)
+        row.warn:Tint(StateColor(info.state))
       else
         row.warn:Set()
       end
-      row.dot:SetShown(not blocked)
+      row.dot:SetShown(not blocked and not arl)
+      row.title:SetAlpha(1)
       if info.enabled and not blocked then
         row.title:SetTextColor(1, 1, 1)
+      elseif arl then
+        row.title:SetTextColor(1, 1, 1)
+        row.title:SetAlpha(0.55) -- (Leveling BiS's toggle row: the label dims while off)
       else
         row.title:SetTextColor(0.55, 0.55, 0.55)
       end
@@ -386,8 +424,21 @@ local function Field(index)
   if f then
     return f
   end
-  f = CreateFrame("Frame", nil, details.body)
+  f = CreateFrame("Button", nil, details.body)
   f:SetHeight(FIELD_H)
+  f:RegisterForClicks("LeftButtonUp")
+  -- Leveling BiS's toggle rows light up under the mouse and take a click
+  -- anywhere on them (boolean options; Field's OnEnter shows it).
+  f.hl = f:CreateTexture(nil, "BACKGROUND")
+  f.hl:SetAllPoints()
+  f.hl:SetColorTexture(1, 1, 1, Skin.HOVER)
+  f.hl:Hide()
+  f:SetScript("OnClick", function(self)
+    local opt = self.opt
+    if opt and opt.type == "boolean" and not self.locked and self.check:IsEnabled() and ARLE:Allowed() then
+      ARLE:SetOption(selected, self.key, not self.check:GetChecked())
+    end
+  end)
 
   f.check = Check(f, "ARLEFieldCheck" .. index)
   f.check:SetPoint("LEFT", -2, 0)
@@ -448,6 +499,16 @@ local function Field(index)
       v = math.min(opt.max, v)
     end
     ARLE:SetOption(selected, f.key, v)
+  end
+  -- ARL: Leveling BiS's slider, its value in a small box to type in
+  if Skin:IsOwn() then
+    f.slider = Skin:Slider(f, 150, 0, 100, 1, function(v)
+      f.edit:SetText(tostring(v))
+    end, function(v)
+      if ARLE:Allowed() then
+        ARLE:SetOption(selected, f.key, v)
+      end
+    end)
   end
   f.plus = Kit.SmallButton(f, "+", 20)
   f.plus:SetPoint("RIGHT", -6, 0)
@@ -551,7 +612,11 @@ local function Field(index)
     row:SetHeight(ITEM_H)
     row.text = Text(row, "GameFontHighlightSmall")
     row.text:SetPoint("LEFT", 8, 0)
-    row.remove = Kit.SmallButton(row, "x", 18)
+    if Skin:IsOwn() then
+      row.remove = Skin:BareSign(row, "Close", 9) -- (Leveling BiS's cross, bare)
+    else
+      row.remove = Kit.SmallButton(row, "x", 18)
+    end
     row.remove:SetPoint("RIGHT", -6, 0)
     row.remove:SetScript("OnClick", function(self)
       if ARLE:Allowed() then
@@ -580,6 +645,9 @@ local function Field(index)
   end
 
   f:SetScript("OnEnter", function(self)
+    if self.opt and self.opt.type == "boolean" and Skin:IsOwn() and not self.locked then
+      self.hl:Show()
+    end
     if self.opt and self.opt.tooltip then
       GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
       GameTooltip:SetText(self.opt.label or self.key, 1, 1, 1)
@@ -587,7 +655,10 @@ local function Field(index)
       GameTooltip:Show()
     end
   end)
-  f:SetScript("OnLeave", GameTooltip_Hide)
+  f:SetScript("OnLeave", function(self)
+    self.hl:Hide()
+    GameTooltip_Hide()
+  end)
   fields[index] = f
   return f
 end
@@ -644,6 +715,10 @@ end
 local function ResetField(f)
   f.check:Hide()
   f.edit:Hide()
+  if f.slider then
+    f.slider:Hide()
+    f.slider:SetEnabled(true)
+  end
   f.plus:Hide()
   f.minus:Hide()
   f.action:Hide()
@@ -718,8 +793,8 @@ local function DrawField(f, opt, info, def)
     if Skin:IsOwn() then
       -- ARL: label left, switch right; the label dims while it's off.
       f.check:ClearAllPoints()
-      f.check:SetPoint("RIGHT", -6, 0)
-      f.label:SetPoint("LEFT", 2, 0)
+      f.check:SetPoint("RIGHT", -2, 0)
+      f.label:SetPoint("LEFT", 4, 0)
       f.label:SetPoint("RIGHT", f.check, "LEFT", -8, 0)
       f.label:SetAlpha(value and 1 or 0.55)
     else
@@ -727,6 +802,26 @@ local function DrawField(f, opt, info, def)
       f.check:SetPoint("LEFT", -2, 0)
       f.label:SetPoint("LEFT", f.check, "RIGHT", 2, 0)
     end
+  elseif t == "range" and f.slider then
+    -- Leveling BiS's slider and the value to type in
+    f.edit:Show()
+    f.edit:SetSize(44, 20)
+    f.edit:ClearAllPoints()
+    f.edit:SetPoint("RIGHT", -2, 0)
+    f.slider:ClearAllPoints()
+    f.slider:SetPoint("RIGHT", f.edit, "LEFT", -8, 0)
+    f.slider:SetWidth(140)
+    f.slider.SetRange(opt.min or 0, opt.max or 100, opt.step or 1)
+    if not f.slider.Dragging() then
+      f.slider.Set(tonumber(value) or opt.min or 0)
+    end
+    f.slider:Show()
+    if not f.edit:HasFocus() then
+      f.edit:SetText(tostring(value == nil and "" or value))
+      f.edit:SetCursorPosition(0)
+    end
+    f.label:SetPoint("LEFT", 4, 0)
+    f.label:SetPoint("RIGHT", f.slider, "LEFT", -10, 0)
   elseif t == "range" then
     f.plus:Show()
     f.minus:Show()
@@ -748,11 +843,12 @@ local function DrawField(f, opt, info, def)
       f.action:SetText(opt.label or "")
     end
     f.action:SetWidth(math.max(150, (f.action:GetFontString() and f.action:GetFontString():GetStringWidth() or 0) + 24))
-    f.action:SetPoint("LEFT", 0, 0)
+    f.action:SetPoint("LEFT", 2, 0)
     f.label:SetText(Call(opt.desc, def) or "")
     f.label:SetTextColor(Skin:Dim())
     f.label:SetPoint("LEFT", f.action, "RIGHT", 8, 0)
     f.label:SetPoint("RIGHT", -6, 0)
+    height = FIELD_H + 4 -- (a little air between two buttons)
   elseif t == "keybind" then
     f.action:Show()
     f.action2:Show()
@@ -815,10 +911,10 @@ local function DrawField(f, opt, info, def)
   elseif t == "info" then
     f.label:SetWordWrap(true)
     f.label:SetText(Call(opt.text, def) or opt.label or "")
-    f.label:SetTextColor(0.82, 0.82, 0.82)
-    f.label:SetPoint("TOPLEFT", 2, -6)
+    f.label:SetTextColor(Skin:Dim())
+    f.label:SetPoint("TOPLEFT", 4, -4)
     f.label:SetPoint("RIGHT", -6, 0)
-    height = math.max(FIELD_H - 8, f.label:GetStringHeight() + 12)
+    height = math.max(FIELD_H - 4, f.label:GetStringHeight() + 8)
   else -- number, string
     f.edit:Show()
     f.edit:SetNumeric(false)
@@ -832,6 +928,9 @@ local function DrawField(f, opt, info, def)
   f.locked = not enabled
   if not enabled then
     f.check:SetEnabled(false)
+    if f.slider then
+      f.slider:SetEnabled(false)
+    end
     f.action:SetEnabled(false)
     f.plus:SetEnabled(false)
     f.minus:SetEnabled(false)
@@ -865,6 +964,103 @@ Dropdown = function(f)
   dd:SetPoint("RIGHT", -6, 0)
   f.dropdown = dd
   return dd
+end
+
+-- A settings section: Leveling BiS's Settings box (W.Box + Section): the
+-- box colour a step lighter than the window, no edge; its header row on a
+-- band of 5 % white, the title in small white text; a click on the header
+-- folds it (no +/- sign: Leveling BiS's chevron shows while hovered; the fold
+-- is kept for all characters in ARLE.db.panelFolds). Blizzard: a dark wash
+-- and the gold header text.
+local boxes = {}
+
+local function FoldKey(box)
+  return box.foldKey
+end
+
+local function Folded(box)
+  local folds = ARLE.db and ARLE.db.panelFolds
+  return type(folds) == "table" and folds[FoldKey(box)] == true
+end
+
+local function Box(index)
+  local box = boxes[index]
+  if box then
+    return box
+  end
+  box = CreateFrame("Frame", nil, details.body)
+  Skin:Panel(box)
+  local own = Skin:IsOwn()
+  if own then
+    box.band = box:CreateTexture(nil, "ARTWORK", nil, -8)
+    box.band:SetPoint("TOPLEFT")
+    box.band:SetPoint("TOPRIGHT")
+    box.band:SetHeight(HEAD_H)
+    box.band:SetColorTexture(1, 1, 1, 0.05)
+  end
+  box.head = CreateFrame("Button", nil, box)
+  box.head:SetPoint("TOPLEFT", 1, -1)
+  box.head:SetPoint("TOPRIGHT", -1, -1)
+  box.head:SetHeight(HEAD_H - 2)
+  box.head:RegisterForClicks("LeftButtonUp")
+  local hl = box.head:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  hl:SetColorTexture(1, 1, 1, Skin.HOVER)
+  box.title = Text(box.head, own and "GameFontHighlightSmall" or "GameFontNormal")
+  box.title:SetPoint("LEFT", BOX_PAD - 1, 0)
+  box.caret = box.head:CreateTexture(nil, "OVERLAY")
+  box.caret:SetSize(10, 10)
+  box.caret:SetPoint("RIGHT", -(BOX_PAD + 5), 0)
+  box.caret:SetTexture(Skin.MEDIA .. "Caret")
+  box.caret:SetAlpha(0)
+  box.head:SetScript("OnEnter", function()
+    local folded = Folded(box)
+    box.caret:SetTexCoord(0, 1, folded and 0 or 1, folded and 1 or 0)
+    box.caret:SetVertexColor(Skin:Accent())
+    box.caret:SetAlpha(1)
+  end)
+  box.head:SetScript("OnLeave", function()
+    box.caret:SetAlpha(0)
+  end)
+  box.head:SetScript("OnClick", function()
+    ARLE.db.panelFolds = type(ARLE.db.panelFolds) == "table" and ARLE.db.panelFolds or {}
+    ARLE.db.panelFolds[FoldKey(box)] = not Folded(box) or nil
+    Kit.HideMenu()
+    ARLE:RefreshUI()
+  end)
+  boxes[index] = box
+  return box
+end
+
+-- The options of a page split into sections at their "header" entries
+-- (options before the first header: a first section titled "Settings"); the
+-- status line a feature puts first (its GetStatus as an info row) is left
+-- out, since the details' header shows it already.
+local function Sections(options, info, def)
+  local out, cur = {}, nil
+  for i, opt in ipairs(options) do
+    if opt.type == "header" then
+      cur = { label = opt.label or "", opts = {} }
+      out[#out + 1] = cur
+    else
+      local dup = i == 1 and opt.type == "info" and Call(opt.text, def) == info.status
+      if not dup then
+        if not cur then
+          cur = { label = "Settings", opts = {} }
+          out[#out + 1] = cur
+        end
+        cur.opts[#cur.opts + 1] = opt
+      end
+    end
+  end
+  -- (a header with nothing under it: dropped)
+  local kept = {}
+  for _, sec in ipairs(out) do
+    if #sec.opts > 0 then
+      kept[#kept + 1] = sec
+    end
+  end
+  return kept
 end
 
 local shownId -- entry the details pane last showed (scroll resets on change)
@@ -912,9 +1108,11 @@ local function RefreshDetails(info)
   details.status:SetTextColor(StateColor(info.state))
   details.notes:SetText(page and (page.notes or "") or info.notes)
   details.toggle:SetShown(not info.builtin)
-  details.toggle:SetText(info.enabled and not info.missing and "Disable" or "Enable")
+  details.toggle:SetChecked(info.enabled and not info.missing and true or false)
   details.toggle:SetEnabled(not info.missing)
   details.toggle.blocked = info.missing ~= nil
+  details.toggleLabel:SetShown(not info.builtin)
+  details.toggleLabel:SetText(info.enabled and not info.missing and "On" or "Off")
 
   -- A whole feature (or page) that can't run without an outside addon: a
   -- notice saying why, in place of its settings.
@@ -932,12 +1130,6 @@ local function RefreshDetails(info)
     notice:Show()
   else
     notice:Hide()
-  end
-  details.reset:ClearAllPoints()
-  if info.builtin then
-    details.reset:SetPoint("TOPLEFT", 10, -8) -- no Enable/Disable on built-ins
-  else
-    details.reset:SetPoint("LEFT", details.toggle, "RIGHT", 6, 0)
   end
 
   local options = {}
@@ -986,15 +1178,47 @@ local function RefreshDetails(info)
     details.notes:SetText(info.notes .. "\n\n|cff999999Its settings show once it's turned on.|r")
   end
 
-  local y = 0
-  for i, opt in ipairs(options) do
-    local f = Field(i)
-    f:ClearAllPoints()
-    f:SetPoint("TOPLEFT", 0, -y)
-    f:SetPoint("RIGHT")
-    y = y + DrawField(f, opt, info, def)
+  -- The sections, each a box (folded: its header row alone), the fields
+  -- inside it.
+  local y, nf = 0, 0
+  local sections = Sections(options, info, def)
+  for bi, sec in ipairs(sections) do
+    local box = Box(bi)
+    box.foldKey = info.id .. "/" .. (selectedPage or "") .. "/" .. sec.label
+    box.title:SetText(sec.label)
+    box:ClearAllPoints()
+    box:SetPoint("TOPLEFT", 0, -y)
+    box:SetPoint("RIGHT")
+    local folded = Folded(box)
+    local by = HEAD_H + (folded and 0 or 4)
+    for _, opt in ipairs(sec.opts) do
+      nf = nf + 1
+      local f = Field(nf)
+      if folded then
+        f:Hide()
+      else
+        f:SetParent(box)
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", BOX_PAD - 4, -by)
+        f:SetPoint("RIGHT", box, "RIGHT", -(BOX_PAD - 4), 0)
+        f:SetFrameLevel(box:GetFrameLevel() + 2)
+        by = by + DrawField(f, opt, info, def)
+      end
+    end
+    if not folded then
+      by = by + BOX_PAD - 2
+    end
+    box:SetHeight(by)
+    box:Show()
+    y = y + by + BOX_GAP
   end
-  for i = #options + 1, #fields do
+  if #sections > 0 then
+    y = y - BOX_GAP
+  end
+  for i = #sections + 1, #boxes do
+    boxes[i]:Hide()
+  end
+  for i = nf + 1, #fields do
     fields[i]:Hide()
   end
   if pagePane then
@@ -1012,8 +1236,8 @@ local function RefreshDetails(info)
   -- the scroll child is sized to everything in it.
   local above = shownPane or (notice:IsShown() and notice) or details.notes
   details.body:ClearAllPoints()
-  details.body:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -12)
-  details.body:SetPoint("RIGHT", content, "RIGHT", -10, 0)
+  details.body:SetPoint("TOPLEFT", above, "BOTTOMLEFT", Skin:IsOwn() and -2 or 0, -12)
+  details.body:SetPoint("RIGHT", content, "RIGHT", Skin:IsOwn() and -2 or -10, 0)
   details.body:SetHeight(math.max(y, 1))
   local h = 10 + details.title:GetStringHeight() + 4 + details.status:GetStringHeight() + 8
     + details.notes:GetStringHeight()
@@ -1094,6 +1318,9 @@ function ARLE:RefreshLock()
   for _, f in ipairs(fields) do
     local on = enabled and not f.locked
     f.check:SetEnabled(on)
+    if f.slider then
+      f.slider:SetEnabled(on)
+    end
     f.plus:SetEnabled(on)
     f.minus:SetEnabled(on)
     f.action:SetEnabled(enabled and f.action:IsEnabled())
@@ -1117,7 +1344,7 @@ end)
 
 function ARLE:CreatePanel()
   if Skin:IsOwn() then
-    FIELD_H = 26 -- (settings rows nearer Leveling BiS's 20-22 px ones)
+    FIELD_H = 22 -- (Leveling BiS's 20 px toggle rows, 2 apart; its 22 px selectors)
   end
   main = Skin:CreateWindow("ARLExtensionsFrame", UIParent)
   main:SetSize(WIDTH, HEIGHT)
@@ -1139,11 +1366,12 @@ function ARLE:CreatePanel()
     -- In the title band, as Leveling BiS's: the addon's icon 10 px in, the
     -- title 7 px after it, in the softened gold.
     local mid = -(Skin.EDGE + Skin.TITLE_H / 2)
+    -- (Leveling BiS's Settings panel icon, W.PanelIcon: its cog sign in the accent)
     local icon = main:CreateTexture(nil, "OVERLAY")
-    icon:SetSize(TITLE_ICON, TITLE_ICON)
+    icon:SetSize(18, 18)
     icon:SetPoint("LEFT", main, "TOPLEFT", Skin.EDGE + 10, mid)
-    icon:SetTexture(ICON)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexture(Skin.MEDIA .. "PanelSettings")
+    icon:SetVertexColor(Skin:Accent())
     title:SetPoint("LEFT", icon, "RIGHT", 7, 0)
     title:SetTextColor(Skin:TitleColor())
   else
@@ -1198,23 +1426,31 @@ function ARLE:CreatePanel()
   main.details = details
   details:SetPoint("TOPLEFT", listPane, "TOPRIGHT", GAP, 0)
   details:SetPoint("BOTTOMRIGHT", -PAD, FOOT)
-  Skin:Panel(details)
+  -- ARL: on the window itself, the sections as boxes on it (Leveling BiS's
+  -- Settings panel); Blizzard: the dark pane as before.
+  if not Skin:IsOwn() then
+    Skin:Panel(details)
+  end
 
-  details.toggle = Button(details, "Disable", 90)
-  -- Action row above the description: [Disable] [Reset to defaults].
-  details.toggle:SetPoint("TOPLEFT", 10, -8)
-  details.toggle:SetScript("OnClick", function()
+  -- The feature's own switch, top right (Leveling BiS's toggle row: "On" /
+  -- "Off" before it); built-ins have none.
+  details.toggle = Check(details, "ARLEDetailsSwitch")
+  details.toggle:SetPoint("TOPRIGHT", -4, -8)
+  details.toggle:SetScript("OnClick", function(self)
     local info = selected and ARLE:GetInfo(selected)
     if info then
       ARLE:SetModuleEnabled(info.id, not info.enabled)
     end
+    self:SetChecked(info and info.enabled and true or false)
   end)
+  details.toggleLabel = Text(details, "GameFontHighlightSmall")
+  details.toggleLabel:SetPoint("RIGHT", details.toggle, "LEFT", -4, 0)
+  details.toggleLabel:SetJustifyH("RIGHT")
 
-  -- Everything between the Enable/Disable button and Reset scrolls, so a
-  -- long description never runs into the settings below it.
+  -- Everything but the foot scrolls: the header, the notes and the sections.
   details.scroll = CreateFrame("ScrollFrame", "ARLEDetailsScroll", details, "UIPanelScrollFrameTemplate")
-  details.scroll:SetPoint("TOPLEFT", 0, -38)
-  details.scroll:SetPoint("BOTTOMRIGHT", -26, 6)
+  details.scroll:SetPoint("TOPLEFT", 0, -2)
+  details.scroll:SetPoint("BOTTOMRIGHT", -20, FOOT_BTN + 12)
   Skin:ScrollBar(details.scroll)
   local content = CreateFrame("Frame", nil, details.scroll)
   content:SetSize(DETAILS_W, 1)
@@ -1222,28 +1458,36 @@ function ARLE:CreatePanel()
   details.content = content
 
   details.title = Text(content, "GameFontNormalLarge")
-  details.title:SetPoint("TOPLEFT", 14, -10)
-  details.title:SetPoint("RIGHT", content, "RIGHT", -14, 0)
+  details.title:SetPoint("TOPLEFT", Skin:IsOwn() and 2 or 14, -8)
+  details.title:SetPoint("RIGHT", content, "RIGHT", -70, 0)
+  if Skin:IsOwn() then
+    details.title:SetTextColor(Skin:TitleColor())
+  end
   details.status = Text(content, "GameFontHighlightSmall")
   details.status:SetPoint("TOPLEFT", details.title, "BOTTOMLEFT", 0, -4)
-  details.status:SetPoint("RIGHT", content, "RIGHT", -14, 0)
+  details.status:SetPoint("RIGHT", content, "RIGHT", Skin:IsOwn() and -2 or -14, 0)
   details.notes = Text(content, "GameFontHighlightSmall")
   details.notes:SetPoint("TOPLEFT", details.status, "BOTTOMLEFT", 0, -8)
-  details.notes:SetPoint("RIGHT", content, "RIGHT", -14, 0)
-  details.notes:SetTextColor(0.8, 0.8, 0.8)
+  details.notes:SetPoint("RIGHT", content, "RIGHT", Skin:IsOwn() and -2 or -14, 0)
+  details.notes:SetTextColor(Skin:Dim())
   details.notes:SetSpacing(2)
 
   -- "Needs <addon>": shown instead of the settings of a feature (or page)
   -- whose outside addon is missing.
   local notice = CreateFrame("Frame", nil, content)
   notice:SetPoint("TOPLEFT", details.notes, "BOTTOMLEFT", 0, -10)
-  notice:SetPoint("RIGHT", content, "RIGHT", -14, 0)
+  notice:SetPoint("RIGHT", content, "RIGHT", Skin:IsOwn() and -2 or -14, 0)
   notice:SetHeight(NOTICE_H)
   Skin:Panel(notice)
   notice.icon = notice:CreateTexture(nil, "ARTWORK")
   notice.icon:SetSize(24, 24)
   notice.icon:SetPoint("LEFT", 10, 0)
-  notice.icon:SetTexture(WARN_ICON)
+  if Skin:IsOwn() then
+    notice.icon:SetTexture(Skin.MEDIA .. "Warn")
+    notice.icon:SetVertexColor(WARN_AMBER[1], WARN_AMBER[2], WARN_AMBER[3])
+  else
+    notice.icon:SetTexture(WARN_ICON)
+  end
   notice.title = Text(notice, "GameFontNormal")
   notice.title:SetPoint("TOPLEFT", notice.icon, "TOPRIGHT", 8, 2)
   notice.title:SetPoint("RIGHT", -8, 0)
@@ -1255,16 +1499,12 @@ function ARLE:CreatePanel()
 
   details.body = CreateFrame("Frame", nil, content)
   details.body:SetPoint("TOPLEFT", details.notes, "BOTTOMLEFT", 0, -12)
-  details.body:SetPoint("RIGHT", content, "RIGHT", -10, 0)
+  details.body:SetPoint("RIGHT", content, "RIGHT", -2, 0)
   details.body:SetHeight(1)
 
-  details.reset = Button(details, "Reset to defaults", 130)
-  details.reset:SetPoint("LEFT", details.toggle, "RIGHT", 6, 0)
-  local rule = details:CreateTexture(nil, "ARTWORK")
-  rule:SetHeight(1)
-  rule:SetPoint("TOPLEFT", 8, -34)
-  rule:SetPoint("TOPRIGHT", -8, -34)
-  rule:SetColorTexture(1, 1, 1, 0.12)
+  -- The foot, as Leveling BiS's Settings panel's: Reset to defaults.
+  details.reset = Button(details, "Reset to defaults", 130, FOOT_BTN)
+  details.reset:SetPoint("BOTTOMRIGHT", -2, 4)
   details.reset:SetScript("OnClick", function()
     if selected then
       ARLE:ResetOptions(selected)
