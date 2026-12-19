@@ -11,6 +11,9 @@
 --   })
 --     icon = "PanelQuest",                            -- a sign before the title (ARL: in the accent)
 --     dock = { id = "Tier05Guide" },                  -- may join ARLE.UI.Dock's column (as Kit.Movable's)
+--     folded = fn() -> bool, onFold = fn(bool),       -- a click on the title band folds it (Kit.Panel's
+--                                                      -- way, no +/- button); the caller hides its
+--                                                      -- content and sets w:FoldedHeight()
 --   w.content   frame under the title bar (fill it)
 --   w:SetTitle(text), w.titleBar (add buttons there), w.close
 --   w:AddSign(file, { title, text }, onClick)          -- a bare sign on the band, left of the close
@@ -138,7 +141,7 @@ function Window:New(spec)
   f.signs = {}
   function f:AddSign(file, tip, onClick)
     local b = Skin:BareSign(self, file)
-    b:SetFrameLevel(self.titleBar:GetFrameLevel() + 2)
+    b:SetFrameLevel((self.head or self.titleBar):GetFrameLevel() + 2)
     local prev = self.signs[#self.signs] or self.close
     b:SetPoint("RIGHT", prev, "LEFT", prev == self.close and -4 or -2, 0)
     if onClick then
@@ -151,16 +154,63 @@ function Window:New(spec)
     end
     self.signs[#self.signs + 1] = b
     self.title:SetPoint("RIGHT", b, "LEFT", -4, 0)
+    if self.caret then
+      self.caret:ClearAllPoints()
+      self.caret:SetPoint("RIGHT", b, "LEFT", -4, 0)
+    end
     return b
   end
   function f:SetTitle(text)
     self.title:SetText(text or "")
   end
+  -- Folding: the title band as a button (under the close and the signs), a
+  -- click folds, a drag moves; Leveling BiS's chevron while hovered.
+  if spec.onFold then
+    local head = CreateFrame("Button", nil, f)
+    head:SetAllPoints(f.titleBar)
+    head:SetFrameLevel(f.titleBar:GetFrameLevel())
+    head:RegisterForClicks("LeftButtonUp")
+    head:RegisterForDrag("LeftButton")
+    f.head = head
+    f.caret = head:CreateTexture(nil, "OVERLAY")
+    f.caret:SetSize(10, 10)
+    f.caret:SetTexture(Skin.MEDIA .. "Caret")
+    f.caret:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
+    f.caret:SetAlpha(0)
+    head:SetScript("OnClick", function()
+      spec.onFold(not (spec.folded and spec.folded()))
+    end)
+    head:SetScript("OnDragStart", function()
+      f:GetScript("OnDragStart")(f)
+    end)
+    head:SetScript("OnDragStop", function()
+      f:GetScript("OnDragStop")(f)
+    end)
+    head:SetScript("OnEnter", function()
+      local folded = spec.folded and spec.folded()
+      f.caret:SetTexCoord(0, 1, folded and 0 or 1, folded and 1 or 0)
+      f.caret:SetVertexColor(Skin:Accent())
+      f.caret:SetAlpha(1)
+    end)
+    head:SetScript("OnLeave", function()
+      f.caret:SetAlpha(0)
+    end)
+    if f.close.GetFrameLevel then
+      f.close:SetFrameLevel(head:GetFrameLevel() + 2)
+    end
+  end
+
   local rule = Kit.Rule(f, 0.08)
   local ruleY = own and (inset + header) or header
   rule:SetPoint("TOPLEFT", inset, -ruleY)
   rule:SetPoint("TOPRIGHT", -inset, -ruleY)
   header = ruleY
+
+  local foldedH = own and (header + inset) or (header + 4)
+  function f:FoldedHeight()
+    return foldedH
+  end
+  f.rule = rule
 
   f.content = CreateFrame("Frame", nil, f)
   f.content:SetPoint("TOPLEFT", 6, -(header + 4))

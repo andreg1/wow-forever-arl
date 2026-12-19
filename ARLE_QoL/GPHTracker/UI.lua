@@ -28,6 +28,7 @@ local Kit = ARLE.UI.Kit
 local Skin = ARLE.Skin
 
 local W = 232           -- widget width
+local W_FOLDED = 200    -- folded (no breakdown): narrower, 0.34.1
 local TOP_H = 18        -- the row under the title band
 local BTN = 18          -- button height
 local ROW_H = 16        -- a list row
@@ -672,7 +673,9 @@ local function Build()
     close = function()
       UI.Hide()
     end,
-    move = { x = DEFAULT_X, y = DEFAULT_Y, onMoved = PlaceHistory, dock = { id = F.id, width = W,
+    move = { x = DEFAULT_X, y = DEFAULT_Y, onMoved = PlaceHistory, dock = { id = F.id, width = function()
+      return F.char.expanded and W or W_FOLDED
+    end,
       onWidth = function()
         UI.Refresh() -- (the breakdown's two columns follow the width)
       end } },

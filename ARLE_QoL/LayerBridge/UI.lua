@@ -17,7 +17,7 @@ local F = LB.F
 local Kit = ARLE.UI.Kit
 local Skin = ARLE.Skin
 
-local W, BTN_H, HOST_W, MINI_W = 252, 22, 84, 46
+local W, W_FOLDED, BTN_H, HOST_W, MINI_W = 252, 200, 22, 84, 46 -- (folded: narrower, 0.34.1)
 local ROW_H, COL_W, PILL_W = 15, 40, 34
 local DEFAULT_Y = -200
 local SIGN = { layer = "SignLayers", network = "SignSpec", history = "SignAnyTime", options = "PanelSettings" }
@@ -566,7 +566,9 @@ local function BuildBox()
       end
       ARLE:SetOption(F.id, "minimized", folded)
     end,
-    move = { y = DEFAULT_Y, onMoved = PlaceAll, dock = { id = F.id, width = W } },
+    move = { y = DEFAULT_Y, onMoved = PlaceAll, dock = { id = F.id, width = function()
+      return F.db.minimized and W_FOLDED or W
+    end } },
     onEnter = function(head)
       Kit.SimpleTooltip(head, "Layer Bridge", (Folded() and "Click to show the whole box." or "Click to fold it to "
         .. "this bar.") .. " Drag to move it.")

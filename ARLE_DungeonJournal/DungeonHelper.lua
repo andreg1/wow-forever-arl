@@ -298,7 +298,8 @@ local function Layout()
     side:SetScale(s)
     placeFrame()
   end
-  local width = compact and COMPACT_W or FULL_W
+  -- (compact, docked in a wider column: as wide as the column, ARLE.UI.Dock)
+  local width = compact and math.max(COMPACT_W, H.dockWidth or 0) or FULL_W
   frame:SetWidth(width)
   local bannerH = compact and 0 or BANNER_H
   frame.banner:SetShown(not compact and not folded)
@@ -871,8 +872,15 @@ local function CreateWindow()
   frame:SetFrameStrata("MEDIUM")
   mod.db.pos = nil
   placeFrame = Kit.Movable(frame, mod, { x = 360, y = 80,
-    dock = { id = "DungeonHelper", fixed = true, width = function()
-      return frame:GetWidth()
+    dock = { id = "DungeonHelper", width = function()
+      return Compact() and COMPACT_W or FULL_W
+    end, onWidth = function(w)
+      -- (the column's width, or its own again when undocked)
+      local own = Compact() and COMPACT_W or FULL_W
+      H.dockWidth = w > own + 0.5 and w or nil
+      if frame:IsShown() then
+        H.Render()
+      end
     end },
     onMoved = function()
     if side and side:IsShown() then

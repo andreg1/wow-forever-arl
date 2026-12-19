@@ -335,6 +335,13 @@ local function Build()
   frame = ARLE.UI.Window:New({
     name = "ARLETier05GuideFrame", title = "Tier 0.5", width = WIDTH, height = 320, icon = "PanelQuest",
     dock = { id = "Tier05Guide", fixed = true },
+    folded = function()
+      return F().char.folded and true or false
+    end,
+    onFold = function(folded)
+      F().char.folded = folded or nil
+      UI.Paint()
+    end,
     store = f.char, key = "position", point = { "CENTER", UIParent, "CENTER", 360, 60 }, escClose = true,
   })
   ui = {}
@@ -768,6 +775,13 @@ function UI.Paint()
   local st = g.State(i)
   frame:SetScale(math.max(0.5, (tonumber(f.db.scale) or 100) / 100))
   frame:SetTitle("Tier 0.5 Guide")
+  -- folded (a click on the title): the title band alone
+  local folded = f.char.folded and true or false
+  frame.content:SetShown(not folded)
+  if folded then
+    frame:SetHeight(frame:FoldedHeight())
+    return
+  end
   PaintTop(i, step, st)
   local bodyH = PaintBody(i, step, st)
   ui.child:SetHeight(bodyH)

@@ -13,6 +13,13 @@
 --    the widest (a widget with a fixed width, the Dungeon Helper's, keeps
 --    its own), lined up on the column's screen side. A hidden one leaves no
 --    gap; it comes back in its place.
+--  * A column that would run past the screen's bottom goes on in a second
+--    one beside it (towards the screen's middle), from the same top: the
+--    game clamps a widget to the screen, which dropped the Dungeon Helper by
+--    the chat (0.34.1).
+--  * A widget's width may follow its state (Layer Bridge and the GPH Tracker
+--    are narrower folded): the column is as wide as its widest widget now,
+--    and a loose widget takes its own width.
 --  * Each widget is placed by coordinates under UIParent, never anchored to
 --    the one above: many cards hold a secure button (they're protected), and
 --    a frame anchored to a protected frame becomes protected too. So a size
@@ -43,6 +50,7 @@ ARLE.UI.Dock = Dock
 
 local SNAP = 24      -- px (UIParent units): how close two edges must come to join
 local SPAN = 20      -- px of horizontal overlap a join needs
+local BOTTOM = 8     -- px kept free at the screen's bottom before a column wraps
 local DEFAULT_X, DEFAULT_Y = -24, -210 -- the column's top right corner, under the minimap
 local ORDER = { "LayerBridge", "GPHTracker", "DungeonHelper" }
 
@@ -131,10 +139,15 @@ local function Edges(f)
 end
 
 local function Restore(m)
-  if not m.fixed and type(m.width) ~= "function" and m.width then
-    m.frame:SetWidth(m.width)
+  local w = m.width
+  if type(w) == "function" then
+    w = w()
+  end
+  w = tonumber(w)
+  if not m.fixed and w then
+    m.frame:SetWidth(w)
     if m.onWidth then
-      m.onWidth(m.width)
+      m.onWidth(w)
     end
   end
 end
@@ -143,10 +156,13 @@ local function InCombat()
   return ARLE.Secure and ARLE.Secure.InCombat and ARLE.Secure:InCombat() or InCombatLockdown()
 end
 
--- Lays the column out from its corner down. skip: a widget being dragged
--- (the column follows it). Widgets holding a secure button wait for combat
--- to end (the others take their places now, around where they stand).
+-- Lays the column out from its corner down, wrapping into the next column
+-- (towards the screen's middle) where the screen ends. skip: a widget being
+-- dragged (the column follows it). Widgets holding a secure button wait for
+-- combat to end (the others take their places now). Each member keeps its
+-- sub-column (m.sub) for extras placed beside it.
 local laying
+local columns = 1
 function Dock:Layout(skip)
   if laying then
     return
@@ -159,24 +175,36 @@ function Dock:Layout(skip)
     width = math.max(width, Natural(m))
   end
   local side = d and d.side or "RIGHT"
-  local y = d and d.y or DEFAULT_Y
+  local dir = side == "RIGHT" and -1 or 1 -- (next columns go towards the middle)
+  local top = d and d.y or DEFAULT_Y
+  local floor = -(UIParent:GetHeight() or 768) + BOTTOM -- (offsets from the screen's top)
+  local y, x, sub = top, d and d.x or DEFAULT_X, 1
   local deferred = false
-  for _, m in ipairs(col) do
+  for i, m in ipairs(col) do
     local f, s = m.frame, m.frame:GetScale()
+    if not m.fixed and width > 0 and math.abs((f:GetWidth() or 0) * s - width) > 0.5
+        and not (m.secure and InCombat()) then
+      f:SetWidth(width / s)
+      if m.onWidth then
+        m.onWidth(width / s)
+      end
+    end
+    local h = (f:GetHeight() or 0) * s
+    if i > 1 and y - h < floor and y < top then
+      sub = sub + 1
+      x = x + dir * (width - Overlap())
+      y = top
+    end
+    m.sub = sub
     if m.secure and InCombat() then
       deferred = true
     elseif m ~= skip then
-      if not m.fixed and width > 0 and math.abs((f:GetWidth() or 0) * s - width) > 0.5 then
-        f:SetWidth(width / s)
-        if m.onWidth then
-          m.onWidth(width / s)
-        end
-      end
       f:ClearAllPoints()
-      f:SetPoint("TOP" .. side, UIParent, "TOP" .. side, d.x / s, y / s)
+      f:SetPoint("TOP" .. side, UIParent, "TOP" .. side, x / s, y / s)
     end
-    y = y - (f:GetHeight() or 0) * s + Overlap()
+    y = y - h + Overlap()
   end
+  columns, Dock.width = sub, width
   laying = false
   if deferred and ARLE.Secure and ARLE.Secure.Run then
     ARLE.Secure:Run(function()
@@ -232,8 +260,22 @@ function Dock:Register(spec, frame, save, place)
   end
   -- (our own frame: shown, hidden or resized, the column closes up or opens)
   local function Changed()
-    if Dock:IsDocked(id) and not laying then
+    if laying then
+      return
+    end
+    if Dock:IsDocked(id) then
       Dock:Changed()
+    elseif type(m.width) == "function" and not m.fixed then
+      -- (loose: its own width for its state, folded or not)
+      local w = tonumber(m.width())
+      if w and math.abs((frame:GetWidth() or 0) - w) > 0.5 then
+        laying = true
+        frame:SetWidth(w)
+        if m.onWidth then
+          m.onWidth(w)
+        end
+        laying = false
+      end
     end
   end
   frame:HookScript("OnShow", Changed)
@@ -402,14 +444,17 @@ function Dock:PlaceExtra(id, extra)
   if not self:IsDocked(id) then
     return false
   end
-  local owner = members[id].frame
+  local m = members[id]
+  local owner = m.frame
   local d = DB()
   local s = extra:GetScale()
+  -- (past the columns nearer the middle than its own, when the column wrapped)
+  local past = math.max(0, columns - (m.sub or 1)) * ((Dock.width or 0) - Overlap()) / s
   extra:ClearAllPoints()
   if d.side == "RIGHT" then
-    extra:SetPoint("TOPRIGHT", owner, "TOPLEFT", Overlap() / s, 0)
+    extra:SetPoint("TOPRIGHT", owner, "TOPLEFT", Overlap() / s - past, 0)
   else
-    extra:SetPoint("TOPLEFT", owner, "TOPRIGHT", -Overlap() / s, 0)
+    extra:SetPoint("TOPLEFT", owner, "TOPRIGHT", -Overlap() / s + past, 0)
   end
   return true
 end
