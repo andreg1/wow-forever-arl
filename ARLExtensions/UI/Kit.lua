@@ -17,26 +17,31 @@ function Kit.Text(parent, template, layer)
   return fs
 end
 
+-- An on/off switch (ARL: Leveling BiS's; Blizzard: the game's check box).
 function Kit.Check(parent, name)
+  if Skin:IsOwn() then
+    return Skin:Switch(parent, name)
+  end
   local check = CreateFrame("CheckButton", name, parent, "UICheckButtonTemplate")
   check:SetSize(24, 24)
-  Skin:Check(check)
   return check
 end
 
-function Kit.Button(parent, label, width)
+-- A button 22 tall (ARL: Leveling BiS's flat button, small white text;
+-- Blizzard: the game's red panel button).
+function Kit.Button(parent, label, width, height)
+  if Skin:IsOwn() then
+    return Skin:FlatButton(parent, label, width or 100, height or 22)
+  end
   local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-  button:SetSize(width or 100, 22)
+  button:SetSize(width or 100, height or 22)
   button:SetText(label)
-  Skin:Button(button)
   return button
 end
 
--- A button Kit.CARD.button tall. ARL: the same small white text as every
--- ARL button (Skin:Button); Blizzard: the template's gold, made small.
+-- A button Kit.CARD.button tall (Blizzard: the template's gold, made small).
 function Kit.SmallButton(parent, label, width)
-  local b = Kit.Button(parent, label, width)
-  b:SetHeight(Kit.CARD.button)
+  local b = Kit.Button(parent, label, width, Kit.CARD.button)
   local fs = b:GetFontString()
   if fs and GameFontNormalSmall and not Skin:IsOwn() then
     fs:SetFontObject(GameFontNormalSmall)
@@ -44,13 +49,283 @@ function Kit.SmallButton(parent, label, width)
   return b
 end
 
+-- A text box 22 tall (ARL: Leveling BiS's flat field, the accent edge while
+-- typing; Blizzard: the game's input box). Escape lets go of it.
 function Kit.EditBox(parent, width, name)
-  local box = CreateFrame("EditBox", name, parent, "InputBoxTemplate")
-  box:SetSize(width or 160, 22)
-  box:SetAutoFocus(false)
-  Skin:EditBox(box)
+  local box
+  if Skin:IsOwn() then
+    box = Skin:FlatEditBox(parent, width or 160, 22, name)
+  else
+    box = CreateFrame("EditBox", name, parent, "InputBoxTemplate")
+    box:SetSize(width or 160, 22)
+    box:SetAutoFocus(false)
+  end
   box:SetScript("OnEscapePressed", box.ClearFocus)
   return box
+end
+
+-- A search box: Kit.EditBox with a grey hint while empty; ARL adds Leveling
+-- BiS's magnifier (Media/Search, accent while typing or holding text) and
+-- a small cross that empties it. box.hint is the hint's FontString; the
+-- caller's OnTextChanged should call box:PaintSearch().
+function Kit.SearchBox(parent, width, hint, name)
+  local box = Kit.EditBox(parent, width, name)
+  local own = Skin:IsOwn()
+  box.hint = Kit.Text(box, "GameFontDisableSmall")
+  box.hint:SetPoint("LEFT", own and 22 or 8, 0)
+  box.hint:SetPoint("RIGHT", own and -18 or -8, 0)
+  box.hint:SetWordWrap(false)
+  box.hint:SetText(hint or "")
+  local glass, clear
+  if own then
+    box:SetTextInsets(22, 18, 0, 0)
+    glass = box:CreateTexture(nil, "OVERLAY")
+    glass:SetSize(12, 12)
+    glass:SetPoint("LEFT", 6, 0)
+    glass:SetTexture(Skin.MEDIA .. "Search")
+    clear = CreateFrame("Button", nil, box)
+    clear:SetSize(16, 16)
+    clear:SetPoint("RIGHT", -2, 0)
+    local cross = clear:CreateTexture(nil, "OVERLAY")
+    cross:SetSize(8, 8)
+    cross:SetPoint("CENTER")
+    cross:SetTexture(Skin.MEDIA .. "Close")
+    cross:SetVertexColor(0.75, 0.75, 0.75)
+    clear:SetScript("OnEnter", function()
+      cross:SetVertexColor(Skin:Accent())
+    end)
+    clear:SetScript("OnLeave", function()
+      cross:SetVertexColor(0.75, 0.75, 0.75)
+    end)
+    clear:SetScript("OnClick", function()
+      box:SetText("")
+      box:ClearFocus()
+    end)
+  end
+  function box:PaintSearch()
+    local empty = (self:GetText() or "") == ""
+    self.hint:SetShown(empty and not self:HasFocus())
+    if clear then
+      clear:SetShown(not empty)
+    end
+    if glass then
+      if self:HasFocus() or not empty then
+        glass:SetVertexColor(Skin:Accent())
+      else
+        glass:SetVertexColor(0.62, 0.65, 0.7)
+      end
+    end
+  end
+  box:HookScript("OnEditFocusGained", box.PaintSearch)
+  box:HookScript("OnEditFocusLost", box.PaintSearch)
+  box:PaintSearch()
+  return box
+end
+
+-------------------------------------------------------------------------------
+-- Kit.Menu: a list of choices under a button. ARL: Leveling BiS's dropdown
+-- list (W.ShowPopup): a near-black box with the border, 18 px rows of small
+-- white text, the picked one marked with an accent ">", 8 % white under the
+-- mouse; closes on a pick, a click elsewhere or Escape; the mouse wheel
+-- scrolls a long one. Blizzard: the game's context menu (MenuUtil).
+--   Kit.Menu(anchor, { { text, value, selected }, ... }, onPick(value))
+-------------------------------------------------------------------------------
+
+local MENU_ROW, MENU_INSET, MENU_LEAD, MENU_MIN_W, MENU_ROWS = 18, 4, 18, 150, 16
+local menu
+
+local function MenuFrame()
+  if menu then
+    return menu
+  end
+  menu = CreateFrame("Frame", "ARLEMenuList", UIParent)
+  Skin.Flat(menu, Skin.ARL.popup)
+  menu:SetFrameStrata("FULLSCREEN_DIALOG")
+  menu:SetClampedToScreen(true)
+  menu:EnableMouse(true)
+  menu:EnableMouseWheel(true)
+  menu.rows = {}
+  menu:Hide()
+  tinsert(UISpecialFrames, "ARLEMenuList") -- (Escape closes it)
+  -- A click anywhere else closes it (the host's own frame).
+  local watcher = CreateFrame("Frame")
+  pcall(watcher.RegisterEvent, watcher, "GLOBAL_MOUSE_DOWN")
+  watcher:SetScript("OnEvent", function()
+    if not menu:IsShown() then
+      return
+    end
+    local foci = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+    for _, w in ipairs(foci) do
+      while w do
+        if w == menu or w == menu.anchor then
+          return
+        end
+        w = w.GetParent and w:GetParent()
+      end
+    end
+    menu:Hide()
+  end)
+  menu:SetScript("OnMouseWheel", function(self, delta)
+    if self.Scroll then
+      self.Scroll(-delta)
+    end
+  end)
+  return menu
+end
+
+local function MenuRow(i)
+  local b = menu.rows[i]
+  if b then
+    return b
+  end
+  b = CreateFrame("Button", nil, menu)
+  b:SetHeight(MENU_ROW)
+  b.mark = b:CreateFontString(nil, "OVERLAY")
+  b.mark:SetFontObject(Skin:FontObject("GameFontHighlightSmall"))
+  b.mark:SetPoint("LEFT", 6, 0)
+  b.text = b:CreateFontString(nil, "OVERLAY")
+  b.text:SetFontObject(Skin:FontObject("GameFontHighlightSmall"))
+  b.text:SetPoint("LEFT", MENU_LEAD, 0)
+  b.text:SetPoint("RIGHT", -4, 0)
+  b.text:SetJustifyH("LEFT")
+  b.text:SetWordWrap(false)
+  local hl = b:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  hl:SetColorTexture(1, 1, 1, Skin.HOVER)
+  menu.rows[i] = b
+  return b
+end
+
+function Kit.HideMenu()
+  if menu then
+    menu:Hide()
+  end
+end
+
+function Kit.Menu(anchor, options, onPick)
+  if not Skin:IsOwn() then
+    if MenuUtil and MenuUtil.CreateContextMenu then
+      MenuUtil.CreateContextMenu(anchor, function(_, root)
+        for _, o in ipairs(options) do
+          root:CreateRadio(o.text, function()
+            return o.selected
+          end, function()
+            onPick(o.value)
+          end)
+        end
+      end)
+    end
+    return
+  end
+  MenuFrame()
+  if menu:IsShown() and menu.anchor == anchor then
+    menu:Hide() -- (a second click on its button closes it)
+    return
+  end
+  local first = 1
+  for i, o in ipairs(options) do
+    if o.selected then
+      first = math.max(1, math.min(i - math.floor(MENU_ROWS / 2), #options - MENU_ROWS + 1))
+    end
+  end
+  local function Fill()
+    local width = math.max(anchor:GetWidth(), MENU_MIN_W)
+    local shown = math.min(#options, MENU_ROWS)
+    local hex = Skin:AccentHex()
+    for i = 1, shown do
+      local o = options[first + i - 1]
+      local b = MenuRow(i)
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", MENU_INSET, -(MENU_INSET + (i - 1) * MENU_ROW))
+      b:SetPoint("RIGHT", -MENU_INSET, 0)
+      b.text:SetText(o.text)
+      b.mark:SetText(o.selected and (hex .. ">|r") or "")
+      b:SetScript("OnClick", function()
+        menu:Hide()
+        onPick(o.value)
+      end)
+      b:Show()
+      local tw = b.text.GetUnboundedStringWidth and b.text:GetUnboundedStringWidth() or b.text:GetStringWidth()
+      width = math.max(width, (tw or 0) + MENU_LEAD + 2 * MENU_INSET + 10)
+    end
+    for i = shown + 1, #menu.rows do
+      menu.rows[i]:Hide()
+    end
+    menu:SetSize(math.ceil(width), shown * MENU_ROW + 2 * MENU_INSET)
+  end
+  menu.Scroll = #options > MENU_ROWS and function(by)
+    local to = math.max(1, math.min(#options - MENU_ROWS + 1, first + by))
+    if to ~= first then
+      first = to
+      Fill()
+    end
+  end or nil
+  Fill()
+  menu:SetScale(anchor:GetEffectiveScale() / UIParent:GetEffectiveScale())
+  menu:ClearAllPoints()
+  menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+  menu.anchor = anchor
+  menu:Show()
+end
+
+-- A dropdown for a list of choices: ARL, Leveling BiS's selector box (the
+-- value in white, a grey chevron) opening Kit.Menu; Blizzard, the game's
+-- dropdown where it has one, else a button opening its menu.
+--   local dd = Kit.Dropdown(parent, width)
+--   dd:Refresh(values, current, onPick)   values = { { value, label }, ... }
+function Kit.Dropdown(parent, width)
+  local dd
+  if not Skin:IsOwn() then
+    local ok, made = pcall(CreateFrame, "DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+    if ok and made and made.SetupMenu then
+      dd = made
+      dd:SetWidth(width or 190)
+      function dd:Refresh(values, current, onPick)
+        self:SetupMenu(function(_, root)
+          for _, v in ipairs(values) do
+            root:CreateRadio(v.label, function()
+              return v.value == self.current
+            end, function()
+              onPick(v.value)
+            end)
+          end
+        end)
+        self.current = current
+      end
+      return dd
+    end
+    dd = Kit.Button(parent, "", width or 190)
+    local arrow = dd:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    arrow:SetPoint("RIGHT", -6, 0)
+    arrow:SetText("v")
+    function dd:SetValue(text)
+      self:SetText(text or "")
+    end
+  else
+    dd = Skin:Selector(parent, width or 190, 22)
+  end
+  function dd:Refresh(values, current, onPick)
+    self.values, self.current, self.onPick = values, current, onPick
+    local label = current ~= nil and tostring(current) or ""
+    for _, v in ipairs(values) do
+      if v.value == current then
+        label = v.label
+      end
+    end
+    self:SetValue(label)
+  end
+  dd:SetScript("OnClick", function(self)
+    local options = {}
+    for _, v in ipairs(self.values or {}) do
+      options[#options + 1] = { text = v.label, value = v.value, selected = v.value == self.current }
+    end
+    Kit.Menu(self, options, function(value)
+      if self.onPick then
+        self.onPick(value)
+      end
+    end)
+  end)
+  return dd
 end
 
 -- A scroll area: returns the scroll frame and its child (sized to width).

@@ -45,10 +45,12 @@ local settings = {
       key = "accent",
       type = "select",
       label = "Accent colour (ARL theme)",
-      tooltip = "The colour of selections, switches and headers in the ARL theme. Applies after a reload.",
+      tooltip = "The colour of selections, switches and headers in the ARL theme. \"Same as Leveling BiS\" "
+        .. "follows Forever Leveling BiS's own accent setting. Applies after a reload.",
       values = {
         { value = "gold", label = "Gold" },
         { value = "class", label = "My class colour" },
+        { value = "flb", label = "Same as Leveling BiS" },
       },
       default = "gold",
       get = function()

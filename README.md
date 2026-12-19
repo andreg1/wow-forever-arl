@@ -8,7 +8,7 @@ Copy every folder of this repo (`ARLExtensions` and the `ARLE_*` packs) into `Wo
 
 `ARLExtensions` is the host. The `ARLE_*` packs load on demand, only when a feature in them is turned on.
 
-**Themes** (Settings, or `/arl theme`): ARL (flat and dark, in the style of Forever Leveling BiS's Modern theme; the default) or Blizzard's own windows.
+**Themes** (Settings, or `/arl theme`): ARL (the default: Forever Leveling BiS's Modern look; its UI look, widgets and art are used with the permission of its author, Thunder) or Blizzard's own windows.
 
 ## Features
 

@@ -85,6 +85,9 @@ function T.Fonts()
       f:CopyFontObject(src)
       local file, size, flags = src:GetFont()
       local shift = key == "Large" and 0 or key == "Tiny" and -2 or -1
+      -- (the face of ARL's own copy: the UI addon's font, as Leveling BiS's)
+      local own = ns.ARLE.Skin:FontObject(base)
+      file = own and own:GetFont() or file
       if file and size then
         f:SetFont(file, math.max(8, size + shift), flags)
       end

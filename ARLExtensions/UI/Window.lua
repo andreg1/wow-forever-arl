@@ -1,7 +1,7 @@
--- ARLE.UI.Window: floating, tooltip-style windows for features (Dungeon
--- Helper look): the theme's panel, a slim title bar with a close button
--- (ARL: darker, with the title in softened gold, like the /arl window's
--- band), dragging, and a remembered position.
+-- ARLE.UI.Window: floating windows for features: the theme's panel, a title
+-- band with a close button (ARL: Leveling BiS's side panel band, 30 px, the
+-- title in softened gold; Blizzard: a slim bar), dragging, and a remembered
+-- position.
 --
 --   local w = ARLE.UI.Window:New({
 --     name = "ARLEQuestSearchFrame", title = "Quest Search", width = 420, height = 380,
@@ -50,40 +50,52 @@ function Window:New(spec)
   f:RestorePosition()
 
   local inset = Skin.EDGE -- (inside the frame's border)
-  local top = inset + 1
-  if Skin:IsOwn() then
+  local own = Skin:IsOwn()
+  -- ARL: Leveling BiS's side panel band (W.TitleBand): 30 px, darker, a
+  -- faint rule under it, the title 12 px in, its close button in the band.
+  -- Blizzard: a slim 22 px bar. (Read by callers after New, e.g. Tier 0.5.)
+  self.HEADER_H = own and Skin.TITLE_H or 22
+  local header = self.HEADER_H
+  f.titleBar = CreateFrame("Frame", nil, f)
+  if own then
     local band = f:CreateTexture(nil, "BORDER")
     band:SetPoint("TOPLEFT", inset, -inset)
     band:SetPoint("TOPRIGHT", -inset, -inset)
-    band:SetHeight(self.HEADER_H - inset)
+    band:SetHeight(header)
     band:SetColorTexture(0, 0, 0, 0.35)
+    f.titleBar:SetAllPoints(band)
+    f.close = Skin:CloseButton(f, function()
+      f:Hide()
+    end)
+    f.title = Kit.Text(f.titleBar, "GameFontNormal")
+    f.title:SetPoint("LEFT", 12, 0)
+    f.title:SetTextColor(Skin:TitleColor())
+  else
+    f.titleBar:SetPoint("TOPLEFT", inset + 3, -(inset + 1))
+    f.titleBar:SetPoint("TOPRIGHT", -(inset + 3), -(inset + 1))
+    f.titleBar:SetHeight(header - inset - 1)
+    f.close = Kit.SmallButton(f.titleBar, "x", 18)
+    f.close:SetPoint("RIGHT", 0, 0)
+    f.close:SetScript("OnClick", function()
+      f:Hide()
+    end)
+    f.title = Kit.Text(f.titleBar, "GameFontNormalSmall")
+    f.title:SetPoint("LEFT", 4, 0)
   end
-  f.titleBar = CreateFrame("Frame", nil, f)
-  f.titleBar:SetPoint("TOPLEFT", inset + 3, -top)
-  f.titleBar:SetPoint("TOPRIGHT", -(inset + 3), -top)
-  f.titleBar:SetHeight(self.HEADER_H - top)
-  f.close = Kit.SmallButton(f.titleBar, "x", 18)
-  f.close:SetPoint("RIGHT", 0, 0)
-  f.close:SetScript("OnClick", function()
-    f:Hide()
-  end)
-  f.title = Kit.Text(f.titleBar, "GameFontNormalSmall")
-  f.title:SetPoint("LEFT", 4, 0)
   f.title:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
   f.title:SetWordWrap(false)
-  if Skin:TitleColor() then
-    f.title:SetTextColor(Skin:TitleColor())
-  end
   f.title:SetText(spec.title or "")
   function f:SetTitle(text)
     self.title:SetText(text or "")
   end
   local rule = Kit.Rule(f, 0.08)
-  rule:SetPoint("TOPLEFT", inset, -self.HEADER_H)
-  rule:SetPoint("TOPRIGHT", -inset, -self.HEADER_H)
+  local ruleY = own and (inset + header) or header
+  rule:SetPoint("TOPLEFT", inset, -ruleY)
+  rule:SetPoint("TOPRIGHT", -inset, -ruleY)
+  header = ruleY
 
   f.content = CreateFrame("Frame", nil, f)
-  f.content:SetPoint("TOPLEFT", 6, -(self.HEADER_H + 4))
+  f.content:SetPoint("TOPLEFT", 6, -(header + 4))
   f.content:SetPoint("BOTTOMRIGHT", -6, 6)
 
   if spec.escClose and spec.name then

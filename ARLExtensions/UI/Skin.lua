@@ -1,15 +1,18 @@
 -- Theme adapters: the panel asks for a "window", "button", "check", ... and
 -- this file paints it in the chosen theme. Two themes:
 --
---   arl        ARL's own flat look (the default), after Forever Leveling
---              BiS's Modern theme (measured from its look; our own code,
---              drawn with the game's plain white texture only): cool
---              near-black surfaces, each step a little lighter than the one
---              under it; only what floats (windows, popups) has a 1px edge,
---              controls and panes are flat fills; on/off switches with a
---              knob on a sunk track; a slim scroll thumb; a gold (or class
---              colour) accent; softened gold titles; the UI addon's font,
---              one point smaller than the game's.
+--   arl        ARL's own look (the default): Forever Leveling BiS's Modern
+--              theme. UI look and widgets after Forever Leveling BiS by
+--              Thunder, used with the author's permission as reported by
+--              the user, 2026-12-19 (its palette, widget sizes and
+--              behaviour from its Theme.lua / Widgets.lua, and its art in
+--              Media/: Close, Caret, Search). Cool near-black surfaces,
+--              each step a little lighter than the one under it; only what
+--              floats (windows, popups) has a 1px edge, controls and panes
+--              are flat fills; on/off switches with a knob on a sunk track;
+--              a slim scroll thumb; a gold (or class colour) accent;
+--              softened gold titles; the UI addon's font, one point smaller
+--              than the game's.
 --   blizzard   the game's stock templates, no repaint.
 --
 -- Settings and /arl theme pick one; it applies after a reload. A saved
@@ -24,8 +27,9 @@ local Skin = {}
 ARLE.Skin = Skin
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
+Skin.MEDIA = "Interface\\AddOns\\ARLExtensions\\Media\\"
 
--- ARL's palette, after Forever Leveling BiS's Modern theme. An entry is
+-- ARL's palette: Forever Leveling BiS's Modern theme (its Theme.lua). An entry is
 -- { r, g, b, a } plus an optional `edge` = { r, g, b, a }: its 1px border
 -- (else `border`). Controls and panes take their own colour as the edge, so
 -- it doesn't show until a state recolours it (a focused text box, a switch).
@@ -47,6 +51,7 @@ local ARL = {
   raised = { 0.165, 0.184, 0.224 },       -- a switch track's edge, the picked choice
   thumb = { 0.23, 0.25, 0.3 },            -- scroll thumbs
   knob = { 0.35, 0.38, 0.43 },            -- a switch's knob while off
+  popup = { 0.05, 0.05, 0.05, 0.97 },     -- dropdown lists (with the border)
 }
 Skin.ARL = ARL
 Skin.TITLE_H = 30 -- the ARL window's title band
@@ -84,9 +89,21 @@ local function Try(fn, ...)
   return ok
 end
 
--- The accent: gold, or the player's class colour (Settings: Accent colour).
+-- The accent: gold, or the player's class colour (Settings: Accent colour);
+-- "flb" follows Forever Leveling BiS's own accent setting (its saved
+-- display.accent, read only), gold without it.
+local function AccentChoice()
+  local want = ARLE.db and ARLE.db.accent
+  if want == "flb" then
+    local db = rawget(_G, "ForeverLevelingBiSDB")
+    local display = type(db) == "table" and type(db.display) == "table" and db.display
+    return display and display.accent == "class" and "class" or "gold"
+  end
+  return want
+end
+
 local function ArlAccent()
-  if ARLE.db and ARLE.db.accent == "class" then
+  if AccentChoice() == "class" then
     local _, class = UnitClass("player")
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if c then
@@ -271,32 +288,104 @@ function Skin:Panel(frame)
 end
 
 -------------------------------------------------------------------------------
--- Widgets
+-- Fonts
 -------------------------------------------------------------------------------
 
-function Skin:Button(button)
+-- The UI addon's font file (EllesmereUI's, else ElvUI's), or nil.
+local function UIFontPath()
+  if EllesmereUI and EllesmereUI.GetFontPath then
+    local ok, path = pcall(EllesmereUI.GetFontPath)
+    if ok and path then
+      return path
+    end
+  end
+  local engine = _G.ElvUI
+  local E = type(engine) == "table" and engine[1]
+  return type(E) == "table" and E.media and E.media.normFont or nil
+end
+
+-- ARL's copy of a game font object (GameFontHighlightSmall, ...), as
+-- Leveling BiS makes its own: the UI addon's font, one point smaller (the
+-- game's are cramped in the rows), the game font's colour and outline.
+-- Blizzard: the game's own object. Made on first use, after the UI addon
+-- has set its fonts.
+local fontCopies = {}
+function Skin:FontObject(base)
+  local src = _G[base]
+  if not self:IsOwn() or not src then
+    return src
+  end
+  local f = fontCopies[base]
+  if f then
+    return f
+  end
+  f = CreateFont("ARLEFont" .. base:gsub("^GameFont", ""))
+  f:CopyFontObject(src)
+  local path, size, flags = src:GetFont()
+  if size then
+    if f:SetFont(UIFontPath() or path, size - 1, flags or "") == false then
+      f:SetFont(path, size - 1, flags or "")
+    end
+  end
+  fontCopies[base] = f
+  return f
+end
+
+-- Re-fonts a FontString made from a game font to the theme's font (the UI
+-- addon's if one is loaded, one point smaller than the game's).
+function Skin:Font(fs)
   if not self:IsOwn() then
     return
   end
   Try(function()
-    StripArt(button)
-    Flat(button, ARL.surface)
-    Hover(button)
-    local fs = button:GetFontString()
-    if fs and GameFontHighlightSmall then
-      fs:SetFontObject(GameFontHighlightSmall)
-      self:Font(fs)
+    if fs.arlFont then
+      return
     end
-    FadeWhenDisabled(button)
+    fs.arlFont = true
+    local path, size, flags = fs:GetFont()
+    if size then
+      fs:SetFont(UIFontPath() or path, size - 1, flags or "")
+    end
   end)
 end
 
--- The check box becomes an on/off switch, as Leveling BiS's: a sunk track
--- with a raised edge, a square knob left in grey (off) or right in the
--- accent (on).
+-------------------------------------------------------------------------------
+-- Widgets (ARL theme). Leveling BiS's Modern widgets (Widgets.lua: FlatButton,
+-- ToggleRow, EditBox, Selector, CloseButton, ScrollBar), ported with its
+-- author's permission: sizes, colours, art and behaviour as there. Kit
+-- (Kit.lua) builds these in the ARL theme and the game's templates in the
+-- Blizzard one.
+-------------------------------------------------------------------------------
+
+local GREY = 0.75   -- a cross or sign at rest (takes the accent on hover)
+local CARET_GREY = 0.5
+
+-- A flat button: the surface colour, no outline, 8 % white on hover, small
+-- white text. Faded while disabled.
+function Skin:FlatButton(parent, text, width, height, name)
+  local b = CreateFrame("Button", name, parent)
+  b:SetSize(width or 100, height or 20)
+  Flat(b, ARL.surface)
+  Hover(b)
+  -- (its own FontString, as the game's template has, so GetFontString works
+  -- before any text is set)
+  local fs = b:CreateFontString(nil, "OVERLAY")
+  fs:SetFontObject(self:FontObject("GameFontHighlightSmall"))
+  fs:SetPoint("CENTER")
+  b:SetFontString(fs)
+  b:SetNormalFontObject(self:FontObject("GameFontHighlightSmall"))
+  b:SetDisabledFontObject(self:FontObject("GameFontDisableSmall"))
+  b:SetText(text or "")
+  FadeWhenDisabled(b)
+  return b
+end
+
+-- The on/off switch (Leveling BiS's ToggleRow switch) as a CheckButton: a
+-- 28 x 14 sunk track with a raised edge, a square 8 px knob 3 px in, grey
+-- off, the accent on.
 local SWITCH_W, SWITCH_H, KNOB, KNOB_IN = 28, 14, 8, 3
-local function Switch(check)
-  StripArt(check)
+function Skin:Switch(parent, name)
+  local check = CreateFrame("CheckButton", name, parent)
   check:SetSize(SWITCH_W + 4, SWITCH_H + 4)
   local track = CreateFrame("Frame", nil, check)
   track:SetSize(SWITCH_W, SWITCH_H)
@@ -319,20 +408,76 @@ local function Switch(check)
   end
   hooksecurefunc(check, "SetChecked", Update)
   hooksecurefunc(check, "SetEnabled", Update)
+  hooksecurefunc(check, "Enable", Update)
+  hooksecurefunc(check, "Disable", Update)
   check:HookScript("OnClick", Update)
   check.arlSwitch = Update
   Update()
+  return check
 end
 
-function Skin:Check(check)
-  if self:IsOwn() then
-    Try(Switch, check)
+-- A flat text box like the selectors: the field colour, no outline until it
+-- has focus (then the accent), small white text 6 px in; Enter and Escape
+-- let go of it.
+function Skin:FlatEditBox(parent, width, height, name)
+  local box = CreateFrame("EditBox", name, parent)
+  box:SetSize(width or 160, height or 22)
+  Flat(box, ARL.field)
+  box:SetFontObject(self:FontObject("GameFontHighlightSmall"))
+  box:SetTextInsets(6, 6, 0, 0)
+  box:SetAutoFocus(false)
+  box:HookScript("OnEditFocusGained", function(self)
+    local r, g, b = ArlAccent()
+    SetEdges(self, r, g, b, 1)
+  end)
+  box:HookScript("OnEditFocusLost", function(self)
+    RestEdges(self)
+    self:HighlightText(0, 0)
+  end)
+  box:SetScript("OnEnterPressed", box.ClearFocus)
+  box:SetScript("OnEscapePressed", box.ClearFocus)
+  return box
+end
+
+-- Leveling BiS's selector box: a 22 px field-coloured button, the value in
+-- small white text 7 px in, a grey chevron 6 px from the right that takes
+-- the accent on hover. box:SetValue(text). The caller sets OnClick.
+function Skin:Selector(parent, width, height)
+  local value = CreateFrame("Button", nil, parent)
+  value:SetSize(width or 190, height or 22)
+  Flat(value, ARL.field)
+  Hover(value)
+  local caret = value:CreateTexture(nil, "OVERLAY")
+  caret:SetSize(10, 10)
+  caret:SetPoint("RIGHT", value, "RIGHT", -6, 0)
+  caret:SetTexture(self.MEDIA .. "Caret")
+  caret:SetVertexColor(CARET_GREY, CARET_GREY, CARET_GREY)
+  value.caret = caret
+  value.text = value:CreateFontString(nil, "OVERLAY")
+  value.text:SetFontObject(self:FontObject("GameFontHighlightSmall"))
+  value.text:SetPoint("LEFT", value, "LEFT", 7, 0)
+  value.text:SetPoint("RIGHT", caret, "LEFT", -4, 0)
+  value.text:SetJustifyH("LEFT")
+  value.text:SetWordWrap(false)
+  value:HookScript("OnEnter", function(self)
+    if self:IsEnabled() then
+      caret:SetVertexColor(ArlAccent())
+    end
+  end)
+  value:HookScript("OnLeave", function()
+    caret:SetVertexColor(CARET_GREY, CARET_GREY, CARET_GREY)
+  end)
+  function value:SetValue(text)
+    self.text:SetText(text or "")
   end
+  FadeWhenDisabled(value)
+  return value
 end
 
--- A close button for a window: ARL's flat square with a grey cross that
--- takes the accent on hover, in the title band's top right; else the stock
--- one.
+-- A close button for a window: Leveling BiS's 20 px square with its grey
+-- cross (Media/Close, 10 px) that takes the accent on hover, in the title
+-- band's top right. As it looks on its main window: a dark square in a
+-- button-grey 1 px frame. Blizzard: the stock one.
 function Skin:CloseButton(parent, onClick)
   if not self:IsOwn() then
     local b = CreateFrame("Button", nil, parent, "UIPanelCloseButton")
@@ -345,32 +490,22 @@ function Skin:CloseButton(parent, onClick)
   local size = 20
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(size, size)
-  local inset = (self.TITLE_H - size) / 2 -- (centred in the title band)
+  local inset = self.EDGE + (self.TITLE_H - size) / 2 -- (centred in the title band)
   b:SetPoint("TOPRIGHT", -inset, -inset)
-  -- (Leveling BiS's, as seen in game: a pane-dark square in a button-grey
-  -- 1px frame)
-  Flat(b, { ARL.box[1], ARL.box[2], ARL.box[3], 1, edge = ARL.surface })
+  local s = ARL.surface
+  Flat(b, { s[1] * 0.65, s[2] * 0.65, s[3] * 0.65, 1, edge = s })
   Hover(b)
-  local lines = {}
-  for i, angle in ipairs({ 45, -45 }) do
-    local t = b:CreateTexture(nil, "OVERLAY")
-    t:SetTexture(WHITE)
-    t:SetSize(13, 1.5) -- (about 9 px across at 45 degrees, as Leveling BiS's 10 px cross)
-    t:SetPoint("CENTER")
-    t:SetRotation(math.rad(angle))
-    t:SetVertexColor(0.75, 0.75, 0.75)
-    lines[i] = t
-  end
-  local function Tint(r, g, bl)
-    for _, t in ipairs(lines) do
-      t:SetVertexColor(r, g, bl)
-    end
-  end
+  local cross = b:CreateTexture(nil, "OVERLAY")
+  cross:SetSize(10, 10)
+  cross:SetPoint("CENTER")
+  cross:SetTexture(self.MEDIA .. "Close")
+  cross:SetVertexColor(GREY, GREY, GREY)
+  b.cross = cross
   b:SetScript("OnEnter", function()
-    Tint(ArlAccent())
+    cross:SetVertexColor(ArlAccent())
   end)
   b:SetScript("OnLeave", function()
-    Tint(0.75, 0.75, 0.75)
+    cross:SetVertexColor(GREY, GREY, GREY)
   end)
   b:SetScript("OnClick", onClick or function()
     parent:Hide()
@@ -378,29 +513,8 @@ function Skin:CloseButton(parent, onClick)
   return b
 end
 
-function Skin:EditBox(box)
-  if not self:IsOwn() then
-    return
-  end
-  Try(function()
-    StripArt(box)
-    Flat(box, ARL.field)
-    if box.SetTextInsets then
-      box:SetTextInsets(6, 6, 0, 0)
-    end
-    -- Its border takes the accent while typing.
-    box:HookScript("OnEditFocusGained", function(self)
-      local r, g, b = ArlAccent()
-      SetEdges(self, r, g, b, 1)
-    end)
-    box:HookScript("OnEditFocusLost", RestEdges)
-    if GameFontHighlightSmall then
-      box:SetFontObject(GameFontHighlightSmall)
-    end
-  end)
-end
-
--- A slim scroll bar: no arrows or track art, a 6 px thumb on a faint track.
+-- Leveling BiS's scroll bar on a template scroll frame: no arrows or track
+-- art, a 6 px thumb on a faint track.
 local SCROLL_W = 6
 local function SlimBar(bar)
   local thumb = bar.GetThumbTexture and bar:GetThumbTexture()
@@ -436,47 +550,19 @@ function Skin:ScrollBar(scrollFrame)
   end
 end
 
--- ARL dropdowns are flat buttons (Panel.lua); their face is a field in the
--- 1px border, as Leveling BiS's selectors.
+-- A feature's own dropdown made from a Kit.Button (Auto Mail's): its face
+-- becomes a field, as a selector's.
 function Skin:Dropdown(dropdown)
   if self:IsOwn() and dropdown.arlBg then
     Fill(dropdown.arlBg, ARL.field)
-    dropdown.arlRest = ARL.border
+    dropdown.arlRest = ARL.field.edge
     RestEdges(dropdown)
   end
 end
 
--- The UI addon's font file (EllesmereUI's, else ElvUI's), or nil.
-local function UIFontPath()
-  if EllesmereUI and EllesmereUI.GetFontPath then
-    local ok, path = pcall(EllesmereUI.GetFontPath)
-    if ok and path then
-      return path
-    end
-  end
-  local engine = _G.ElvUI
-  local E = type(engine) == "table" and engine[1]
-  return type(E) == "table" and E.media and E.media.normFont or nil
-end
-
--- Re-fonts a FontString to the theme's font: the UI addon's if one is
--- loaded, one point smaller than the game's (the rows are compact), as
--- Leveling BiS's default text size.
-function Skin:Font(fs)
-  if not self:IsOwn() then
-    return
-  end
-  Try(function()
-    if fs.arlFont then
-      return
-    end
-    fs.arlFont = true
-    local path, size, flags = fs:GetFont()
-    if size then
-      fs:SetFont(UIFontPath() or path, size - 1, flags or "")
-    end
-  end)
-end
+-------------------------------------------------------------------------------
+-- Colours
+-------------------------------------------------------------------------------
 
 -- Accent colour for group headers and the selected row.
 function Skin:Accent()
@@ -484,6 +570,11 @@ function Skin:Accent()
     return ArlAccent()
   end
   return 1, 0.82, 0
+end
+
+function Skin:AccentHex()
+  local r, g, b = self:Accent()
+  return ("|cff%02x%02x%02x"):format(r * 255, g * 255, b * 255)
 end
 
 -- The main window's title colour, or nil for the font's own (gold).

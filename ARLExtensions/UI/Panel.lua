@@ -28,7 +28,7 @@ local STATE_COLOR = {
   pending = { 1, 0.75, 0.3 },
   locked = { 0.85, 0.3, 0.3 },
 }
-local FIELD_H, ITEM_H = 30, 18
+local FIELD_H, ITEM_H = 30, 18 -- (ARL: 26, CreatePanel)
 
 local main, list, listChild, details, emptyText, lock
 local groupHeaders, moduleRows, fields = {}, {}, {}
@@ -171,7 +171,7 @@ local function ModuleRow(index)
   row.warn = WarnIcon(row, 14)
   row.warn:SetPoint("RIGHT", -4, 0)
 
-  row.title = Text(row, "GameFontHighlight")
+  row.title = Text(row, Skin:IsOwn() and "GameFontHighlightSmall" or "GameFontHighlight")
   row.title:SetPoint("LEFT", row.check, "RIGHT", 2, 0)
   row.title:SetPoint("RIGHT", row.dot, "LEFT", -6, 0)
   row.title:SetWordWrap(false)
@@ -395,7 +395,7 @@ local function Field(index)
     ARLE:SetOption(selected, f.key, self:GetChecked() and true or false)
   end)
 
-  f.label = Text(f, "GameFontHighlight")
+  f.label = Text(f, Skin:IsOwn() and "GameFontHighlightSmall" or "GameFontHighlight")
 
   f.edit = Kit.EditBox(f, 160, "ARLEFieldEdit" .. index)
   f.edit:SetPoint("RIGHT", -6, 0)
@@ -704,7 +704,12 @@ local function DrawField(f, opt, info, def)
   elseif t == "select" then
     local dd = Dropdown(f)
     dd:Show()
-    dd:Refresh(opt, value)
+    dd:Refresh(opt.values, value, function(v)
+      ARLE:SetOption(selected, opt.key, v)
+    end)
+    if Skin:IsOwn() then
+      f.label:SetTextColor(Skin:Dim()) -- (as Leveling BiS's select rows: a grey label)
+    end
     f.label:SetPoint("LEFT", 2, 0)
     f.label:SetPoint("RIGHT", dd, "LEFT", -8, 0)
   elseif t == "boolean" then
@@ -850,83 +855,14 @@ local function DrawField(f, opt, info, def)
   return height
 end
 
--- A dropdown for "select" options: the client's own menu dropdown where it
--- exists (WowStyle1DropdownTemplate, 11.0+), else a button that cycles.
-local function ValueLabel(opt, value)
-  for _, v in ipairs(opt.values) do
-    if v.value == value then
-      return v.label
-    end
-  end
-  return tostring(value)
-end
-
+-- A dropdown for "select" options (Kit.Dropdown: ARL, Leveling BiS's
+-- selector and list; Blizzard, the game's dropdown).
 Dropdown = function(f)
   if f.dropdown then
     return f.dropdown
   end
-  local ok, dd
-  if not Skin:IsOwn() then
-    ok, dd = pcall(CreateFrame, "DropdownButton", nil, f, "WowStyle1DropdownTemplate")
-  end
-  if ok and dd and dd.SetupMenu then
-    dd:SetWidth(190)
-    dd:SetPoint("RIGHT", -6, 0)
-    function dd:Refresh(opt)
-      self:SetupMenu(function(_, root)
-        for _, v in ipairs(opt.values) do
-          root:CreateRadio(v.label, function()
-            return ARLE:GetOption(selected, opt) == v.value
-          end, function()
-            ARLE:SetOption(selected, opt.key, v.value)
-          end)
-        end
-      end)
-    end
-  else
-    -- A flat button showing the value; a click opens the game's menu of
-    -- choices (or steps through them on clients without one).
-    dd = Button(f, "", 190)
-    dd:SetPoint("RIGHT", -6, 0)
-    local fs = dd:GetFontString()
-    if fs then
-      fs:ClearAllPoints()
-      fs:SetPoint("LEFT", 8, 0)
-      fs:SetPoint("RIGHT", -18, 0)
-      fs:SetJustifyH("LEFT")
-    end
-    local arrow = dd:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    arrow:SetPoint("RIGHT", -6, 0)
-    arrow:SetText("v")
-    function dd:Refresh(opt, value)
-      self.opt = opt
-      self:SetText(ValueLabel(opt, value))
-    end
-    dd:SetScript("OnClick", function(self)
-      if MenuUtil and MenuUtil.CreateContextMenu then
-        local opt = self.opt
-        MenuUtil.CreateContextMenu(self, function(_, root)
-          for _, v in ipairs(opt.values) do
-            root:CreateRadio(v.label, function()
-              return ARLE:GetOption(selected, opt) == v.value
-            end, function()
-              ARLE:SetOption(selected, opt.key, v.value)
-            end)
-          end
-        end)
-        return
-      end
-      local values, current = self.opt.values, ARLE:GetOption(selected, self.opt)
-      local nextIndex = 1
-      for i, v in ipairs(values) do
-        if v.value == current then
-          nextIndex = i % #values + 1
-        end
-      end
-      ARLE:SetOption(selected, self.opt.key, values[nextIndex].value)
-    end)
-  end
-  Skin:Dropdown(dd)
+  local dd = Kit.Dropdown(f, 190)
+  dd:SetPoint("RIGHT", -6, 0)
   f.dropdown = dd
   return dd
 end
@@ -1180,6 +1116,9 @@ ARLE:OnChange(function()
 end)
 
 function ARLE:CreatePanel()
+  if Skin:IsOwn() then
+    FIELD_H = 26 -- (settings rows nearer Leveling BiS's 20-22 px ones)
+  end
   main = Skin:CreateWindow("ARLExtensionsFrame", UIParent)
   main:SetSize(WIDTH, HEIGHT)
   main:SetPoint("CENTER")
@@ -1227,14 +1166,11 @@ function ARLE:CreatePanel()
   Skin:Panel(listPane)
 
   -- Search: filters the list by title, notes, setting names and commands.
-  search = Kit.EditBox(listPane, LIST_W - 12, "ARLExtensionsSearch")
+  search = Kit.SearchBox(listPane, LIST_W - 12, "Search features and settings", "ARLExtensionsSearch")
   search:SetPoint("TOPLEFT", 6, -5)
   search:SetPoint("TOPRIGHT", -6, -5)
-  search.hint = Text(search, "GameFontDisableSmall")
-  search.hint:SetPoint("LEFT", 8, 0)
-  search.hint:SetText("Search features and settings")
   search:SetScript("OnTextChanged", function(self)
-    self.hint:SetShown((self:GetText() or "") == "")
+    self:PaintSearch()
     ARLE:RefreshUI()
   end)
   search:SetScript("OnEnterPressed", search.ClearFocus)
