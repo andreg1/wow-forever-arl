@@ -161,7 +161,8 @@ def release(notes_file=None):
     for toc in glob.glob(os.path.join(ROOT, "ARLE*", "*.toc")):
         run("git", "add", os.path.relpath(toc, ROOT))
     run("git", "commit", "-m", "The addon's icon follows the guild's Discord server icon (%s)\n\n"
-        "Made by make icon (tools/discord_icon.py)." % v)
+        "Made by make icon (tools/discord_icon.py).\n\n"
+        "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" % v)
     run("git", "pull", "--rebase")
     run("git", "push", "origin", "HEAD")
     sha = run("git", "rev-parse", "HEAD", capture=True).stdout.strip()
