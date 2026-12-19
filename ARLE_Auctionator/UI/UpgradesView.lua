@@ -829,3 +829,30 @@ ns.Command("forget", "takes a character off the Upgrades view's list: forget <Fi
     ns.Print("No character %q to forget (you can't forget the one you're on).", name)
   end
 end, "<name>")
+ns.Command("gearstats", "an item's stats as the Upgrades view reads them, and its upgrade for you: gearstats <item link>",
+  function(rest)
+    local link = G.ShortLink(rest) or G.ShortLink(rest:match("(item:[%-%d:]+)") or "")
+    if not link then
+      ns.Print("Usage: /arl ah gearstats <shift-click an item>")
+      return
+    end
+    local s = G.Stats(link)
+    if not s then
+      ns.Print("That item isn't loaded yet: try again in a moment.")
+      return
+    end
+    local parts = {}
+    for k, v in pairs(s) do
+      parts[#parts + 1] = ("%s %s"):format(k, (math.floor(v * 100 + 0.5) / 100))
+    end
+    table.sort(parts)
+    ns.Print("Stats: %s", #parts > 0 and table.concat(parts, ", ") or "none")
+    local api = G.FLB()
+    if api then
+      local gain, loading = ns.Lib.Call(api.GetGain, link)
+      ns.Print("Forever Leveling BiS: %s", gain and ("gain %+.1f for your main spec"):format(gain) or (loading and
+        "still loading" or "not an upgrade you can wear now"))
+    else
+      ns.Print("Forever Leveling BiS isn't loaded: upgrades can't be judged.")
+    end
+  end, "<item>")
