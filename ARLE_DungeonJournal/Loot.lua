@@ -223,7 +223,7 @@ end)
 local NEW_SHARING = "0.10.0"
 local function NoNumbers(m)
   if m.unit == "player" then
-    return FLB() and "loading..." or "needs Leveling BiS"
+    return FLB() and "loading..." or "update Leveling BiS"
   end
   local info = ARLE:PartyInfo(m.name)
   if info then
@@ -385,7 +385,7 @@ local function PartyTooltip(owner)
   if H.GQ() then
     GameTooltip:AddLine("|cff4dc3ffGQ #1|r: GearQuest's pick for you (#1 = its best for the slot)", 0.8, 0.8, 0.8)
   elseif not FLB() then
-    GameTooltip:AddLine("No BiS numbers: install Forever Leveling BiS or GearQuest Forever.", 1, 0.5, 0.4, true)
+    GameTooltip:AddLine("No BiS numbers: your Forever Leveling BiS is too old for ARL. Update it.", 1, 0.5, 0.4, true)
   end
   GameTooltip:AddLine("|cffffd100Gold-edged class icon|r: BiS from this dungeon for that slot", 0.8, 0.8, 0.8)
   GameTooltip:AddLine("Plain class icon: an upgrade", 0.8, 0.8, 0.8)

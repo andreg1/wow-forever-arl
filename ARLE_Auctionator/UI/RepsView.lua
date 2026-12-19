@@ -213,7 +213,7 @@ local function BuildCamp(parent)
   spec.goals = Goal.RepGoals
   spec.head = function(st, res)
     local h = Goal.RepHead(st, res, L.CampName())
-    h.info = ("Data: %s · writs %s"):format(L.Load().source or "|cffff9a40none (needs ItemTree or QuestieDB)|r",
+    h.info = ("Data: %s · writs %s"):format(L.Load().source or "|cffff9a40ItemTree still loading|r",
       "once a day each")
     return h
   end

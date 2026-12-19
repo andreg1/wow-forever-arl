@@ -8,6 +8,8 @@
 --   ## X-ARLE-Group: Questie
 --   ## X-ARLE-Features: NewInForever, SubQuestFilter
 --   ## X-ARLE-Feature-NewInForever: title=New in Forever; extends=Questie; cmd=new; default=off
+--   (requires=A, B: more addons the feature needs, all of them; the pack's own
+--   ## Dependencies count as requirements of each of its features too)
 --
 -- default=off: the feature starts turned off until the player turns it on.
 -- hidden=1: the feature isn't listed in the panel; another entry shows its
@@ -394,8 +396,55 @@ function ARLE:GroupOf(id)
 end
 
 -- The outside addon a feature needs and can't use: title, why (or nil).
+-- Every addon a feature needs besides the one it extends, all of them: its
+-- toc "requires=" (or def.requires), plus its pack's own toc Dependencies (the
+-- pack can't load without them). A list, maybe empty.
+local NO_REQUIRES = {}
+function ARLE:RequiresOf(id)
+  local def, cat = self.modules[id], self.catalog[id]
+  local own = def and def.requires
+  if type(own) == "string" then
+    own = { own }
+  end
+  local packs = cat and cat.requires or NO_REQUIRES
+  if not own then
+    return packs
+  end
+  local out = {}
+  for _, name in ipairs(packs) do
+    out[#out + 1] = name
+  end
+  for _, name in ipairs(own) do
+    out[#out + 1] = name
+  end
+  return out
+end
+
+-- The addon a feature needs that isn't there: its title and why, or nil.
 function ARLE:MissingFor(id)
-  return self:RequirementProblem(self:ExtendsOf(id))
+  local title, why = self:RequirementProblem(self:ExtendsOf(id))
+  if title then
+    return title, why
+  end
+  for _, name in ipairs(self:RequiresOf(id)) do
+    local problem = self:AddonProblem(name)
+    if problem then
+      return self:AddonTitle(name) or name, problem
+    end
+  end
+end
+
+-- The first addon a feature needs that is installed but not loaded yet (it waits for it), or nil.
+function ARLE:NotLoadedFor(id)
+  local target = self:ExtendsOf(id)
+  if target and not self:IsAddonLoaded(target) then
+    return target
+  end
+  for _, name in ipairs(self:RequiresOf(id)) do
+    if not self:IsAddonLoaded(name) then
+      return name
+    end
+  end
 end
 
 -- An option (or its page) that needs an outside addon that isn't there.
@@ -435,8 +484,8 @@ function ARLE:CallEnable(def)
   if def._active or not self.unlocked then
     return
   end
-  local target = self:ExtendsOf(def.id)
-  if target and not self:IsAddonLoaded(target) then
+  local target = self:NotLoadedFor(def.id)
+  if target then
     def._waiting = target
     return
   end
@@ -586,15 +635,35 @@ function ARLE:Scan()
     if features then
       local group = Blank(meta(name, "X-ARLE-Group"))
       local version = Blank(meta(name, "Version"))
+      -- (the pack's own hard dependencies, the host left out: requirements of each of its features)
+      local packRequires = {}
+      local deps = API.GetAddOnDependencies and { pcall(API.GetAddOnDependencies, name) } or {}
+      for i = 2, #deps do
+        local dep = deps[i]
+        if type(dep) == "string" and dep ~= ADDON_NAME then
+          packRequires[#packRequires + 1] = dep
+        end
+      end
       for id in features:gmatch("[^,%s]+") do
         local spec = ParseSpec(meta(name, "X-ARLE-Feature-" .. id))
         local old = self.catalog[id]
+        local requires = packRequires
+        if spec.requires then
+          requires = {}
+          for _, dep in ipairs(packRequires) do
+            requires[#requires + 1] = dep
+          end
+          for dep in spec.requires:gmatch("[^,%s]+") do
+            requires[#requires + 1] = dep
+          end
+        end
         catalog[id] = {
           id = id,
           addon = name,
           title = spec.title or id,
           notes = spec.notes or "",
           extends = spec.extends,
+          requires = requires,
           group = spec.group or group,
           cmd = spec.cmd,
           replaces = spec.replaces,
@@ -670,8 +739,9 @@ function ARLE:GetInfo(id)
     local old = self:ConflictFor(id)
     info.state = "conflict"
     info.status = "Paused: turn off " .. (self:AddonTitle(old) or old) .. " (the standalone addon) and /reload"
-  elseif extends and not self:IsAddonLoaded(extends) then
-    info.state, info.status = "waiting", "Waiting for " .. (info.extendsLabel or extends) .. " to load"
+  elseif self:NotLoadedFor(id) then
+    local wait = self:NotLoadedFor(id)
+    info.state, info.status = "waiting", "Waiting for " .. (self:AddonTitle(wait) or wait) .. " to load"
   elseif def and def._error and not def._active then
     info.state, info.status = "error", "Error: " .. def._error
   elseif cat and cat.loadError and not def then

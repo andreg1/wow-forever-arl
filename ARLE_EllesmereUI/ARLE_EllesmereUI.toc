@@ -2,15 +2,15 @@
 ## Title: ARL Extensions: EllesmereUI
 ## Notes: Extras for EllesmereUI: the quest tracker (item buttons, missing items, zone focus) Item Lock and a BoE category for the bags.
 ## Author: aredpanda, andreg1
-## Version: 0.33.0
+## Version: 0.33.1
 ## Group: ARLExtensions
-## Dependencies: ARLExtensions
-## OptionalDeps: EllesmereUI, EllesmereUIQuestTracker, EllesmereUIBags, QuestieDB, Questie
+## Dependencies: ARLExtensions, EllesmereUI
+## OptionalDeps: EllesmereUIQuestTracker, EllesmereUIBags, QuestieDB, Questie
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: EllesmereUI
 ## X-ARLE-Group: EllesmereUI
 ## X-ARLE-Features: EUIQuestItems, ItemLock, BoECategory
-## X-ARLE-Feature-EUIQuestItems: title=Quest Tracker; extends=EllesmereUIQuestTracker; cmd=qt; replaces=EllesmereUIQuestTracker_QuestItems
+## X-ARLE-Feature-EUIQuestItems: title=Quest Tracker; extends=EllesmereUIQuestTracker; requires=QuestieDB; cmd=qt; replaces=EllesmereUIQuestTracker_QuestItems
 ## X-ARLE-Feature-ItemLock: title=Item Lock; extends=EllesmereUIBags; cmd=lock; default=off; replaces=EllesmereUIBags_ItemLock
 ## X-ARLE-Feature-BoECategory: title=BoE Category; extends=EllesmereUIBags; cmd=boe; default=off
 

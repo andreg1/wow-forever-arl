@@ -247,8 +247,8 @@ local function BuildFavor(parent)
     spend.Refresh()
   end
   spec.empty = function()
-    if not ns.Bridges.ItemTree.Present() then
-      return "Waylaid Crates and their bundles come from ItemTree, which isn't loaded."
+    if not ns.Logistics.Load().source then
+      return "ItemTree is still loading its data: a moment."
     end
     return "No crates priced yet: press Scan (top right)."
   end

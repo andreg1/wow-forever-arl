@@ -57,29 +57,31 @@ T.ICON = {
   tip = "Interface\\Icons\\INV_Misc_Note_01",
 }
 
--- uiMapIDs (Classic's numbering, which Forever uses).
-local IF, ORG, TANARIS, WSPRING, SILITHUS, BSTEPPES = 1455, 1454, 1446, 1452, 1451, 1428
+-- uiMapIDs (Classic's numbering, which Forever uses), for the places below.
+local WSPRING, SILITHUS, BSTEPPES = 1452, 1451, 1428
 local EPL, WPL, HILLSBRAD, DUSTWALLOW, EK, KALIMDOR = 1423, 1422, 1424, 1445, 1415, 1414
 
+-- The NPCs: where each stands comes from QuestieDB (its spawns, by name: ARLE.Bridge.QuestieDB.NpcPlace;
+-- QuestieDB is required, the user's choice 2026-12-19). The places below (T.PLACE) are areas, not NPCs.
 T.NPC = {
-  deliana = { name = "Deliana", map = IF, x = 43.5, y = 52.7, zone = "Ironforge",
+  deliana = { name = "Deliana", zone = "Ironforge",
     note = "In the throne room of Ironforge. Forever has two Deliana copies standing together; either one works." },
-  mokvar = { name = "Mokvar", map = ORG, x = 35.0, y = 38.3, zone = "Orgrimmar",
+  mokvar = { name = "Mokvar", zone = "Orgrimmar",
     note = "In Orgrimmar. Forever has two Mokvar copies standing together; either one works." },
-  mux = { name = "Mux Manascrambler", map = TANARIS, x = 52.5, y = 27.2, zone = "Gadgetzan",
+  mux = { name = "Mux Manascrambler", zone = "Gadgetzan",
     note = "A goblin in Gadgetzan, Tanaris." },
-  viel = { name = "Vi'el", map = WSPRING, x = 58.9, y = 78.4, zone = "Winterspring",
+  viel = { name = "Vi'el", zone = "Winterspring",
     note = "An imp merchant in the first cave of Darkwhisper Gorge, south Winterspring. Level 60 demons on the way." },
-  anthion = { name = "Anthion Harmon", map = EPL, x = 26.1, y = 11.3, zone = "Stratholme gate",
+  anthion = { name = "Anthion Harmon", zone = "Stratholme gate",
     note = "A ghost by Stratholme's main gate, Eastern Plaguelands. You only see him with the Extra-Dimensional "
       .. "Ghost Revealer in your bags." },
-  falrin = { name = "Falrin Treeshaper", map = KALIMDOR, x = 43.4, y = 66.5, zone = "Dire Maul",
+  falrin = { name = "Falrin Treeshaper", zone = "Dire Maul",
     note = "Inside Dire Maul, in the Athenaeum (the library). Most groups go in by the North door with a "
       .. "Crescent Key." },
-  bodley = { name = "Bodley", map = EK, x = 48.9, y = 63.9, zone = "Blackrock Mountain",
+  bodley = { name = "Bodley", zone = "Blackrock Mountain",
     note = "A ghost inside Blackrock Mountain, by the Blackrock Spire door. You only see him with the "
       .. "Extra-Dimensional Ghost Revealer in your bags." },
-  breechlock = { name = "Quartermaster Miranda Breechlock", map = EPL, x = 81.6, y = 60.0, zone = "Light's Hope",
+  breechlock = { name = "Quartermaster Miranda Breechlock", zone = "Light's Hope",
     note = "Argent Dawn quartermaster at Light's Hope Chapel. Also: Argent Quartermaster Lightspark at Chillwind "
       .. "Camp, Western Plaguelands (42.8, 83.7)." },
 }

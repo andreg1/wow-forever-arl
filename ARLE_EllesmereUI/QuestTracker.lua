@@ -20,6 +20,7 @@
 -- rebuild of the custom tracker, so self:Wrap widens them without editing
 -- EUI: a quest whose unfinished objectives, or whose turn-in once complete,
 -- QuestieDB places in the player's zone counts too (ARLE.Lib.QuestPlaces).
+-- QuestieDB is required (toc requires=, the user's choice 2026-12-19).
 -- Not inside instances (EUI's own header rule only there). Addon tables only:
 -- no Blizzard function is touched and no watch-list edit is ours. Zone focus
 -- unfolds such a quest's own zone group too (the user's choice: it keeps its
@@ -108,7 +109,6 @@ local F = {
     {
       key = "objectivesHere",
       type = "boolean",
-      requires = { "QuestieDB", "Questie" },
       label = "Count quests whose objectives (or turn-in) are here",
       cmd = "objectives",
       tooltip = "A quest from another zone counts as here when Questie places one of its unfinished objectives, or "
@@ -127,7 +127,6 @@ local F = {
     {
       key = "questieItems",
       type = "boolean",
-      requires = { "QuestieDB", "Questie" },
       label = "Also use QuestieDB's quest items",
       tooltip = "For quests the game gives no item button: the item the quest hands you, or one it needs, when "
         .. "it has a \"Use:\" effect (from QuestieDB, or Questie's database).",
@@ -135,7 +134,6 @@ local F = {
     {
       key = "questieAbsent",
       type = "boolean",
-      requires = { "QuestieDB", "Questie" },
       label = "Show them greyed when not in bags",
       disabled = function(def) return not def.db.questieItems end,
     },
@@ -1011,7 +1009,7 @@ end
 
 function F:PrintHere()
   if not Places or not ARLE.Bridge.QuestieDB.Ready() then
-    self:Print("needs QuestieDB.")
+    self:Print("QuestieDB is still loading: try again in a moment.")
     return
   end
   local zone = GetRealZoneText and GetRealZoneText() or "?"

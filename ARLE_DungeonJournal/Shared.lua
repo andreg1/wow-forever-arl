@@ -14,10 +14,11 @@
 -- Sources (all read-only, through their public namespaces):
 --   DungeonJournal        bosses, loot, quests and their prerequisite chains,
 --                         encounter IDs, boss portraits (ForeverDungeonJournal_NS)
---   Forever Leveling BiS  item gains for the player (ForeverLevelingBiS_API);
---                         only Bosses & Loot needs it
---   QuestieDB (optional)  prerequisites DungeonJournal doesn't list, and the
+--   Forever Leveling BiS  item gains for the player (ForeverLevelingBiS_API)
+--   QuestieDB             prerequisites DungeonJournal doesn't list, and the
 --                         quests that follow (ARLE.Bridge.QuestieDB)
+-- All three are the pack's hard dependencies (the user's choice 2026-12-19);
+-- GearQuest Forever and Questie stay optional.
 --
 -- What is shared, and with whom: only ARL members see any of it (one addon
 -- prefix, guild-gated in Core/Comm.lua). The party gets each member's gains
@@ -207,7 +208,7 @@ local mod = {
     { page = "quests", key = "questShowDone", type = "boolean", label = "List quests you have done (at the bottom)" },
     { page = "quests", key = "questExtras", type = "boolean", label = "Add QuestieDB's quests for the dungeon",
       tooltip = "Quests DungeonJournal doesn't list whose work is in the dungeon: class quests and others, for "
-        .. "your class and faction (needs QuestieDB)." },
+        .. "your class and faction (from QuestieDB)." },
     {
       page = "times",
       key = "timerStart",

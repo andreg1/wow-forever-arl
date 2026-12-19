@@ -20,8 +20,8 @@
 -- Data, read at run time, best first: learned in game (Learn.lua: counts and
 -- Favor paid), QuestieDB (the reputation each quest gives: it confirms the
 -- ranks ItemTree only predicts), ItemTree's "Supplies" table (writs, ranks,
--- crates and bundles, Favor, labels, the shop). Without ItemTree, writs come
--- from QuestieDB alone (counts unknown until learned); crates need ItemTree.
+-- crates and bundles, Favor, labels, the shop). Both are required by the pack
+-- (the user's choice 2026-12-19).
 local _, ns = ...
 local U, P, C, IT, Q, Learn = ns.U, ns.Prices, ns.Costs, ns.Bridges.ItemTree, ns.Bridges.Questie, ns.Learn
 local Whole = ns.Bridges.Whole
@@ -48,31 +48,6 @@ local QUALITY_NAMES = { "", "Crafted ", "Rare " }
 
 local data -- built once: { writs, crates, sealed, label, generic, shop, offers, camp, source }
 
-local function FromQuestie(camp)
-  -- (no ItemTree: the writs from QuestieDB's quests that pay this camp's reputation and ask for a writ and an item)
-  local ids = Q.AllIds()
-  local writs = {}
-  if not ids then
-    return writs
-  end
-  for _, quest in ipairs(ids) do
-    local rep = Q.Rep(quest, camp)
-    if rep and rep >= 75 and rep <= 200 then
-      local obj = Q.Field(quest, "objectives")
-      local items = type(obj) == "table" and obj[3]
-      if type(items) == "table" and #items == 2 then
-        local paper, item = Whole(items[1][1]), Whole(items[2][1])
-        if paper and item then
-          local rank = rep == 75 and 2 or rep == 125 and 3 or 4
-          writs[#writs + 1] = { id = paper, quest = quest, item = item, count = 1, countGuess = true, rank = rank,
-            rep = rep }
-        end
-      end
-    end
-  end
-  return writs
-end
-
 function L.Load()
   if data then
     return data
@@ -81,7 +56,12 @@ function L.Load()
   local s = IT.Get("Supplies")
   local camp = (s and type(s.camps) == "table" and Whole(s.camps[side])) or CAMPS[side or 2]
   local d = { writs = {}, crates = {}, sealed = {}, shop = {}, camp = camp, side = side }
-  if s and type(s.writs) == "table" then
+  if not (s and type(s.writs) == "table") then
+    -- (ItemTree loads its data on demand: until it's there, nothing is kept, so the next look reads it)
+    d.favorID, d.source = L.FAVOR, nil
+    return d
+  end
+  do
     d.source = "ItemTree"
     local ranks = type(s.writRanks) == "table" and s.writRanks or {}
     for id, row in pairs(s.writs) do
@@ -137,10 +117,6 @@ function L.Load()
         end
       end
     end
-  else
-    d.source = Q.Present() and "QuestieDB" or nil
-    d.writs = FromQuestie(camp)
-    d.favorID = L.FAVOR
   end
   d.label = d.label or (side and { id = LABELS[side].id, quest = LABELS[side].quest, favor = LABEL_FAVOR,
     favorGuess = true })

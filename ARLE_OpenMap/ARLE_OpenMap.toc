@@ -2,10 +2,9 @@
 ## Title: ARL Extensions: OpenMap
 ## Notes: Sharer Markers: guildmates and friends who share where they are show as diamonds with names on OpenMap, apart from your group.
 ## Author: aredpanda, andreg1
-## Version: 0.33.0
+## Version: 0.33.1
 ## Group: ARLExtensions
-## Dependencies: ARLExtensions
-## OptionalDeps: OpenMap
+## Dependencies: ARLExtensions, OpenMap
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: OpenMap
 ## X-ARLE-Group: OpenMap

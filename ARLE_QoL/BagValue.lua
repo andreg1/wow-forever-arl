@@ -17,7 +17,8 @@
 --
 -- Vendor: GetItemInfo's sell price x the stack, nothing for hasNoValue.
 -- Auction: Auctionator's last price (ARLE.Bridge.Auctionator, by link then
--- itemID; Auctionator is all rights reserved: only its API.v1), never for a
+-- itemID; Auctionator is all rights reserved: only its API.v1; required, the
+-- user's choice 2026-12-19), never for a
 -- bound item; items without one count as nothing there (the tooltip says how
 -- many). "Best" = per stack the higher of the two: what selling it the better
 -- way would bring.
@@ -88,7 +89,6 @@ local F = {
 local strips = {} -- which ("bags" / "bank") -> our strip frame
 local values = {} -- which -> the last pricing (Value())
 local bankOpen = false
-local warnedNoAH = false
 
 -------------------------------------------------------------------------------
 -- Reading the containers
@@ -306,9 +306,6 @@ local function Tooltip(owner, which)
     GameTooltip:AddLine(("%s here %s no auction price: scan with Auctionator to count %s."):format(
       Lib.Plural(v.noPrice, "sellable item"), one and "has" or "have", one and "it" or "them"), 0.6, 0.6, 0.6, true)
   end
-  if not AH.API() then
-    GameTooltip:AddLine("Auctionator isn't loaded: no auction prices.", 1, 0.4, 0.4, true)
-  end
   GameTooltip:AddLine("Bound items count at vendor price only.", 0.6, 0.6, 0.6, true)
   GameTooltip:Show()
 end
@@ -470,10 +467,6 @@ function F:OnEnable()
         Reprice()
       end
     end)
-  end
-  if not AH.API() and not warnedNoAH then
-    warnedNoAH = true
-    self:Debug("Auctionator isn't loaded: vendor prices only")
   end
   self:Ticker(FOLLOW, Follow)
 end

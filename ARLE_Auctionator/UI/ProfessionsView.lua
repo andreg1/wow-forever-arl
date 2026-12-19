@@ -257,8 +257,7 @@ local function Build(parent)
           rows[#rows + 1] = r
         end
       end
-      empty = ns.Bridges.ItemTree.Present() and "No recipe for your professions is listed (press Scan (top right))."
-        or "Which items teach which recipe comes from ItemTree, which isn't loaded."
+      empty = "No recipe for your professions is listed (press Scan, top right)."
       note:SetText(("%d recipes for sale you don't know"):format(#rows))
     else
       rows = PR.Gathering(lines)

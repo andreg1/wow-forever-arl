@@ -59,6 +59,12 @@ function A.Age(itemID)
   return Call("GetAuctionAgeByItemID", itemID)
 end
 
+-- What a vendor sells one for (copper), as Auctionator recorded at merchants the player visited, or nil.
+function A.VendorPrice(itemID)
+  local p = Call("GetVendorPriceByItemID", itemID)
+  return type(p) == "number" and p > 0 and p or nil
+end
+
 -- True once registered (RegisterForDBUpdate returns nothing, so success is
 -- the pcall's, not its result). Callers register once per session.
 function A.OnDBUpdate(fn)

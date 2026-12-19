@@ -7,7 +7,8 @@
 -- addon's text or code). Progress comes from Blizzard's quest API only
 -- (C_QuestLog.IsQuestFlaggedCompleted / GetLogIndexForQuestID / IsComplete /
 -- GetQuestObjectives), items from ARLE.Lib.Items, gold from GetMoney, standing
--- from C_Reputation; QuestieDB isn't needed. A step counts as done when one of
+-- from C_Reputation; the NPCs' places from QuestieDB (required, the user's
+-- choice 2026-12-19: ARLE.Bridge.QuestieDB.NpcPlace). A step counts as done when one of
 -- its quest IDs for this class and side is flagged done (Forever keeps its
 -- own copies of some quests, all listed), or a later step is done or in the
 -- log (a quest whose flag the server doesn't keep). The window opens on the
@@ -455,13 +456,18 @@ function G.Tips(step, st)
   return out
 end
 
--- Where a tip points: { map, x, y, label } from tip.at (an NPC key or a place).
+-- Where a tip points: { map, x, y, label } from tip.at (an NPC key: QuestieDB's spawn; or a place).
 function G.Place(tip)
   local at = tip.at
   if type(at) == "string" then
-    local n = T.NPC[at] or T.PLACE[at]
-    if n and n.map then
-      return { map = n.map, x = n.x, y = n.y, label = n.name .. (n.zone and (", " .. n.zone) or "") }
+    local n = T.PLACE[at]
+    local where = n
+    if not n then
+      n = T.NPC[at]
+      where = n and ARLE.Bridge.QuestieDB.NpcPlace(n.name)
+    end
+    if where and where.map then
+      return { map = where.map, x = where.x, y = where.y, label = n.name .. (n.zone and (", " .. n.zone) or "") }
     end
   elseif type(at) == "table" and at.map then
     return at

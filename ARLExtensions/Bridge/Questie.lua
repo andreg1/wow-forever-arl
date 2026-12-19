@@ -58,6 +58,44 @@ function DB.HasNpcs()
   return Entity("NpcDB") ~= nil
 end
 
+-- Where an NPC stands, by its name: { map = uiMapID, x, y (0-100), area } for the
+-- first spawn of any NPC of that name that lies on a world map, or nil.
+-- QuestieDB's name index (NpcDB.IdsByName) is built once, on the first ask.
+local placeMemo = {}
+function DB.NpcPlace(name)
+  if type(name) ~= "string" then
+    return nil
+  end
+  local memo = placeMemo[name]
+  if memo ~= nil then
+    return memo or nil
+  end
+  local npcs = Entity("NpcDB")
+  local ids = npcs and type(npcs.IdsByName) == "function" and Lib.Call(npcs.IdsByName, name)
+  local Q = ARLE.Bridge.Questie
+  local place = false
+  for _, id in ipairs(type(ids) == "table" and ids or {}) do
+    local spawns = DB.Npc(id, "spawns")
+    if type(spawns) == "table" then
+      for area, list in pairs(spawns) do
+        local p = type(list) == "table" and list[1]
+        local map = type(area) == "number" and Q.UiMapForArea(area)
+        if map and type(p) == "table" and type(p[1]) == "number" and p[1] >= 0 and type(p[2]) == "number" then
+          place = { map = map, x = p[1], y = p[2], area = area }
+          break
+        end
+      end
+    end
+    if place then
+      break
+    end
+  end
+  if place or Q.ZoneReady() then -- (a miss while the zone tables still load isn't kept)
+    placeMemo[name] = place
+  end
+  return place or nil
+end
+
 function DB.Enum()
   local lib = _G.LibQuestieDB
   return type(lib) == "table" and type(lib.Enum) == "table" and lib.Enum or nil

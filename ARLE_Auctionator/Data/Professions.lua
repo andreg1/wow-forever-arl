@@ -13,7 +13,7 @@
 --
 -- Recipes come from ItemTree (known ones are the spells you have), plus the
 -- ones ARL reads from your trade skill windows (the character data (recipes), kept per
--- character), so crafts price without ItemTree too, Forever's own included.
+-- character), so crafts ItemTree doesn't list price too, Forever's own included.
 local _, ns = ...
 local U, P, C, IT = ns.U, ns.Prices, ns.Costs, ns.Bridges.ItemTree
 local Whole = ns.Bridges.Whole

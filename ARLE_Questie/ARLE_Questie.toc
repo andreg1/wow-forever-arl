@@ -2,10 +2,10 @@
 ## Title: ARL Extensions: Questie
 ## Notes: New in Forever stars, Sub-Quest Filter, Rare Objectives alerts, Quest Search and Quest Chain Tooltips, for Questie and QuestieDB.
 ## Author: aredpanda, andreg1
-## Version: 0.33.0
+## Version: 0.33.1
 ## Group: ARLExtensions
-## Dependencies: ARLExtensions
-## OptionalDeps: Questie, QuestieDB
+## Dependencies: ARLExtensions, QuestieDB
+## OptionalDeps: Questie
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: Questie
 ## X-ARLE-Group: Questie

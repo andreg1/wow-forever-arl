@@ -18,8 +18,9 @@
 --     their bag count going down while no vendor, bank, mail, trade, auction,
 --     quest or profession window is open (and for 1.5 s after one closes), so
 --     selling, mailing or banking them isn't "using". They cost the higher of
---     the auction price and what a vendor sells them for (learned when the
---     player visits one, shared.buyPrices), else their vendor price.
+--     the auction price and what a vendor sells them for (as Auctionator
+--     recorded at merchants: ARLE.Bridge.Auctionator.VendorPrice), else their
+--     vendor price. Auctionator is required (the user's choice 2026-12-19).
 --   * Repairs: the drop in GetRepairAllCost while a merchant is open, no more
 --     than the money that went.
 --   * Sessions are per character (char.session, char.history). Time runs on
@@ -164,14 +165,6 @@ end
 -- Prices
 -------------------------------------------------------------------------------
 
-local function BuyPrices()
-  local shared = F.shared
-  if type(shared.buyPrices) ~= "table" then
-    shared.buyPrices = {}
-  end
-  return shared.buyPrices
-end
-
 local classCache = {}
 local function ClassOf(id)
   local c = classCache[id]
@@ -200,8 +193,8 @@ function G.Price(id, link, used)
   local by = F.db.valueBy or "best"
   local vendor, vsrc = sell, "vendor"
   if used then
-    local buy = BuyPrices()[id]
-    if type(buy) == "number" and buy > vendor then
+    local buy = AH.VendorPrice(id)
+    if buy and buy > vendor then
       vendor, vsrc = buy, "buy"
     end
   end
@@ -220,28 +213,6 @@ function G.Price(id, link, used)
     return ah, "auction"
   end
   return vendor, vsrc
-end
-
--- Learns what this vendor sells consumables for (each), out of combat.
-function G.LearnBuyPrices()
-  local n = (Lib.Call(GetMerchantNumItems)) or 0
-  local prices, learned = BuyPrices(), 0
-  for i = 1, n do
-    local id = Lib.Call(GetMerchantItemID, i)
-    local price, quantity, extended
-    local info = C_MerchantFrame and C_MerchantFrame.GetItemInfo and Lib.Call(C_MerchantFrame.GetItemInfo, i)
-    if Lib.Readable(info) and type(info) == "table" then
-      price, quantity, extended = Lib.Plain(info.price), Lib.Plain(info.stackCount), Lib.Plain(info.hasExtendedCost)
-    elseif GetMerchantItemInfo then
-      local _, _, p, q, _, _, _, e = Lib.Call(GetMerchantItemInfo, i)
-      price, quantity, extended = p, q, e
-    end
-    if id and type(price) == "number" and price > 0 and not extended and CONSUMABLE_CLASS[ClassOf(id) or -1] then
-      prices[id] = price / math.max(1, quantity or 1)
-      learned = learned + 1
-    end
-  end
-  F:Debug("vendor: %d consumable prices learned", learned)
 end
 
 -------------------------------------------------------------------------------

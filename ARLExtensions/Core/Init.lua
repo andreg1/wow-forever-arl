@@ -44,6 +44,7 @@ local API = {
   EnableAddOn = (C and C.EnableAddOn) or EnableAddOn,
   LoadAddOn = (C and C.LoadAddOn) or LoadAddOn,
   DoesAddOnExist = C and C.DoesAddOnExist,
+  GetAddOnDependencies = (C and C.GetAddOnDependencies) or GetAddOnDependencies,
 }
 ARLE.API = API
 

@@ -2,10 +2,10 @@
 ## Title: ARL Extensions: OneMoreQuest
 ## Notes: Dungeon Lead-ins: a dungeon mark on OneMoreQuest's quests that lead to a dungeon quest.
 ## Author: aredpanda, andreg1
-## Version: 0.33.0
+## Version: 0.33.1
 ## Group: ARLExtensions
-## Dependencies: ARLExtensions
-## OptionalDeps: OneMoreQuest, QuestieDB
+## Dependencies: ARLExtensions, OneMoreQuest, QuestieDB
+## OptionalDeps: Questie
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: OneMoreQuest
 ## X-ARLE-Group: OneMoreQuest

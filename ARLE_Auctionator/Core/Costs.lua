@@ -5,7 +5,7 @@
 -- each material priced the same way, down to "craftDepth" steps. Recipes come
 -- from ItemTree, plus the ones ARL read from your own trade skill windows
 -- (Professions.lua: the character data (recipes)), so a craft you know prices even
--- without ItemTree.
+-- when ItemTree doesn't list it.
 --
 -- C.Total(id, n, pool) is what n cost: bought along the real listings when
 -- a search read them (Prices.lua), crafts in whole crafts (a recipe making 3 is

@@ -51,9 +51,6 @@ end
 local function Merchant(open)
   if open then
     G.MerchantOpened()
-    if not InCombatLockdown() then
-      G.LearnBuyPrices()
-    end
   else
     G.CheckRepair()
     G.MerchantClosed()
@@ -61,6 +58,7 @@ local function Merchant(open)
 end
 
 function F:OnEnable()
+  self.shared.buyPrices = nil -- (0.29-0.33's own merchant prices: Auctionator's are used now)
   G.Wake()
   G.ClearExchange()
 
@@ -123,11 +121,6 @@ function F:OnEnable()
     local T = Enum and Enum.PlayerInteractionType
     if T and kind == T.Merchant then
       Merchant(false)
-    end
-  end)
-  self:On("MERCHANT_UPDATE", function()
-    if not InCombatLockdown() then
-      F:Debounce("buy", 0.5, G.LearnBuyPrices)
     end
   end)
   local function Repair()
@@ -210,7 +203,7 @@ function F:GetStatus()
   local auto = F.db.autoStart or "off"
   local autoText = auto == "off" and "no auto-start"
     or (auto == "dungeons" and "starts in dungeons" or "starts in dungeons and raids")
-  local prices = AH.API() and "Auctionator prices" or "no Auctionator: vendor prices"
+  local prices = "Auctionator prices"
   if not s then
     local n = #G.History()
     return ("Active · no session running · %s · %s · %s · %s saved"):format(widget, autoText, prices,
@@ -242,11 +235,6 @@ function F:ReportDetails()
   local open = G.ExchangeList()
   out[#out + 1] = "windows open: " .. (#open > 0 and table.concat(open, ", ") or "none")
   out[#out + 1] = "saved sessions: " .. #G.History()
-  local buy = 0
-  for _ in pairs(F.shared.buyPrices or {}) do
-    buy = buy + 1
-  end
-  out[#out + 1] = "vendor prices learned for consumables: " .. buy
   out[#out + 1] = "loot line pattern: " .. tostring(_G.LOOT_ITEM_SELF_MULTIPLE) .. " / money: "
     .. tostring(_G.YOU_LOOT_MONEY)
   return out

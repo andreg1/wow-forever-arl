@@ -124,7 +124,7 @@ function ARLE:LoadBackgroundPacks()
     return
   end
   for id, wanted in pairs(BACKGROUND) do
-    if self.catalog[id] and wanted() then
+    if self.catalog[id] and not self:MissingFor(id) and wanted() then
       self:LoadModuleAddon(id)
     end
   end
