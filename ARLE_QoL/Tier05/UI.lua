@@ -31,7 +31,6 @@ local SCROLLBAR = 16
 local READY = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local NOT_READY = "Interface\\RaidFrame\\ReadyCheck-NotReady"
 local PIN = "Interface\\Icons\\INV_Misc_Map_01"
-local COG = "Interface\\Icons\\INV_Misc_Gear_01"
 local GREEN, GOLD, GREY, RED, BLUE = { 0.4, 1, 0.45 }, { 1, 0.82, 0 }, { 0.6, 0.6, 0.6 }, { 1, 0.35, 0.3 },
   { 0.45, 0.75, 1 }
 
@@ -334,26 +333,18 @@ end
 local function Build()
   local f = F()
   frame = ARLE.UI.Window:New({
-    name = "ARLETier05GuideFrame", title = "Tier 0.5", width = WIDTH, height = 320,
+    name = "ARLETier05GuideFrame", title = "Tier 0.5", width = WIDTH, height = 320, icon = "PanelQuest",
+    dock = { id = "Tier05Guide", fixed = true },
     store = f.char, key = "position", point = { "CENTER", UIParent, "CENTER", 360, 60 }, escClose = true,
   })
   ui = {}
   local c = frame.content
   local innerW = WIDTH - 12
 
-  -- Settings (cog) left of the close button.
-  local cog = Kit.SmallButton(frame.titleBar, "", 18)
-  cog:SetPoint("RIGHT", frame.close, "LEFT", -2, 0)
-  local cogIcon = cog:CreateTexture(nil, "OVERLAY")
-  cogIcon:SetSize(12, 12)
-  cogIcon:SetPoint("CENTER")
-  cogIcon:SetTexture(COG)
-  cogIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  f:Script(cog, "OnClick", function()
+  -- Settings: Leveling BiS's cog sign left of the close cross.
+  frame:AddSign("PanelSettings", { "Settings", "The guide's settings in /arl" }, function()
     ARLE:Open(f.id)
   end)
-  Kit.Tip(cog, "Settings", "The guide's settings in /arl")
-  frame.title:SetPoint("RIGHT", cog, "LEFT", -4, 0)
 
   -- Stage tiles.
   ui.stages = {}

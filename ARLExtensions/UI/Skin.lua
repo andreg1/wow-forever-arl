@@ -511,6 +511,104 @@ function Skin:CloseButton(parent, onClick)
   return b
 end
 
+-- A sign file: a name in ARL's Media folder ("PanelSettings", Leveling BiS's
+-- drawn signs and ARL's own, tools/panel_icons.py), or a full texture path.
+function Skin:SignFile(file)
+  if type(file) == "string" and not file:find("[\\/]") then
+    return self.MEDIA .. file
+  end
+  return file
+end
+
+local SIGN_REST = { 0.79, 0.8, 0.83 } -- Leveling BiS's sign grey on a button
+local BARE_REST = 0.6                  -- its bare icons' grey (the wish list's Sort)
+
+-- Leveling BiS's sign button (W.SignButton): a flat button, 28 x 22 unless
+-- asked, its drawn sign 18 across in light grey; b:SetActive(on) lights it as
+-- a picked choice (the fill tinted toward the accent, the sign in it).
+-- Blizzard: the game's panel button with the sign on it.
+function Skin:SignButton(parent, file, width, height, signSize)
+  local b
+  if self:IsOwn() then
+    b = self:FlatButton(parent, "", width or 28, height or 22)
+  else
+    b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(width or 28, height or 22)
+  end
+  b.sign = b:CreateTexture(nil, "ARTWORK")
+  local size = signSize or math.min(18, (height or 22) - 4)
+  b.sign:SetSize(size, size)
+  b.sign:SetPoint("CENTER")
+  b.sign:SetTexture(self:SignFile(file))
+  b.sign:SetVertexColor(SIGN_REST[1], SIGN_REST[2], SIGN_REST[3])
+  function b:SetSign(f)
+    self.sign:SetTexture(Skin:SignFile(f))
+  end
+  function b:SetActive(on)
+    self.active = on and true or nil
+    if on then
+      local r, g, bl = ArlAccent()
+      if self.arlBg then
+        local s = SURFACE
+        self.arlBg:SetColorTexture(s[1] + (r - s[1]) * 0.2, s[2] + (g - s[2]) * 0.2, s[3] + (bl - s[3]) * 0.2, 1)
+      end
+      self.sign:SetVertexColor(r, g, bl)
+    else
+      if self.arlBg then
+        Fill(self.arlBg, ARL.surface)
+      end
+      self.sign:SetVertexColor(SIGN_REST[1], SIGN_REST[2], SIGN_REST[3])
+    end
+  end
+  return b
+end
+
+-- Leveling BiS's bare icon on a title band (the wish list panel's Sort): no
+-- button face, an 18 px hit box, the sign 13 across, grey, the accent on hover
+-- or while lit (b:SetLit(on)).
+function Skin:BareSign(parent, file, size)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(18, 18)
+  b.sign = b:CreateTexture(nil, "OVERLAY")
+  b.sign:SetSize(size or 13, size or 13)
+  b.sign:SetPoint("CENTER")
+  b.sign:SetTexture(self:SignFile(file))
+  local function Look()
+    if b:IsMouseOver() or b.lit then
+      if Skin:IsOwn() then
+        b.sign:SetVertexColor(ArlAccent())
+      else
+        b.sign:SetVertexColor(1, 0.82, 0)
+      end
+    else
+      b.sign:SetVertexColor(BARE_REST, BARE_REST, BARE_REST)
+    end
+  end
+  -- (its own scripts: b.onEnter(b) after the look, for a tooltip)
+  b:SetScript("OnEnter", function(self)
+    Look()
+    if self.onEnter then
+      self.onEnter(self)
+    end
+  end)
+  b:SetScript("OnLeave", function()
+    Look()
+    if GameTooltip:GetOwner() == b then
+      GameTooltip:Hide()
+    end
+  end)
+  function b:SetLit(on)
+    self.lit = on and true or nil
+    Look()
+  end
+  function b:SetSign(f)
+    self.sign:SetTexture(Skin:SignFile(f))
+  end
+  b.Look = Look
+  Look()
+  return b
+end
+
 -- Leveling BiS's scroll bar on a template scroll frame: no arrows or track
 -- art, a 6 px thumb on a faint track.
 local SCROLL_W = 6

@@ -17,6 +17,11 @@ local ASK_WINDOW, RETRY_WINDOW, MORE_WINDOW, FALLBACK_AFTER = 25, 10, 20, 8
 local JOIN_WAIT, VERDICT_AFTER, LEAVE_AFTER, MOVED_BACK_WATCH = 10, 3, 3, 6
 local NOTE_FOR, LATE_FOR, SYSTEM_FRESH, FLASH_FOR = 6, 90, 3, 10
 local RESULT_AFTER = 25
+-- s: how long a joined swap waits while the host is still on another layer
+-- (the game can take a few seconds to move you; leaving sooner put you back,
+-- Layer Anarchy 0.2.6), how often it looks, how long a host whose move
+-- didn't hold (moved back) is passed over
+local HOLD_FOR, HOLD_POLL, MOVED_BACK_AVOID = 15, 2, 600
 -- the game's limit: LayerSwap's rules (r3) promise at most 16 joins an hour
 local SWAP_CAP, MIN_WINDOW, MOVES_MAX, LOCKOUTS_MAX = 16, 300, 200, 50
 -- moves that aren't ours
@@ -398,6 +403,7 @@ LB.Swap = Swap
 
 local cur, nextId = nil, 0
 local lastAsk, lateUntil = nil, 0
+local movedBack = {} -- [key] = GetTime() a move through that host didn't hold
 local abandonedAt
 local systemText, systemAt
 
@@ -658,18 +664,22 @@ function Swap.Blocked()
   if LB.InInstance() then
     return "In an instance"
   end
-  if UnitIsDeadOrGhost("player") then
+  if UnitIsDeadOrGhost("player") and F.db.swapWhileDead == false then
     return "Dead"
   end
   if LB.Host.Pending() then
     return "Inviting a player"
   end
-  local any = false
+  local any, alive = false, false
   for _, net in ipairs(LB.nets) do
     any = any or LB.NetOn(net)
+    alive = alive or (LB.NetOn(net) and not LB.SafeSkips(net))
   end
   if not any then
     return "No network on"
+  end
+  if not alive then
+    return "Dead · safe mode"
   end
 end
 
@@ -739,7 +749,7 @@ local function AskingStatus(a, v)
 end
 
 local function MovedStatus(a)
-  if not (F.db.auto ~= false and a.leaveAt and not a.leftAt) then
+  if not (F.db.autoLeave ~= false and a.leaveAt and not a.leftAt) then
     return "Moved"
   end
   local wait = a.leaveAt - Now()
@@ -765,13 +775,19 @@ function Swap.View(v)
   elseif phase == "joining" then
     v.status = "Joining " .. (a.host or "the host")
   elseif phase == "joined" then
-    v.status, v.swapText = "In " .. (a.host or "the host") .. "'s group", "Leave"
+    v.status, v.swapText = (a.holding and "Waiting for the move · " or "In ") .. (a.host or "the host")
+      .. (a.holding and "" or "'s group"), "Leave"
   else
     v.status, v.swapText = MovedStatus(a), "Leave"
   end
   return true
 end
 
+-- No move yet a while after joining. While the host is still on another
+-- layer the game may yet move us: wait up to HOLD_FOR s. A host that was on
+-- another layer when it invited (isCrossShard) and is on ours now was pulled
+-- over to us: that's how the game refuses a swap (Layer Anarchy 0.2.5's
+-- finding). Otherwise the host was on our layer all along.
 local function Verdict(a, join)
   if cur ~= a or a.phase ~= "joined" or a.joins ~= join then
     return
@@ -780,13 +796,23 @@ local function Verdict(a, join)
   local phase = unit and LB.PhaseOf(unit)
   local hostMap = unit and (Lib.Call(C_Map.GetBestMapForUnit, unit))
   local sameZone = not hostMap or hostMap == LB.RawMap()
-  LB.Step("no move %d s after joining: leader phase %s, same map %s", VERDICT_AFTER, tostring(phase),
-    tostring(sameZone))
+  local waited = Now() - a.phaseAt
+  LB.Step("no move %.0f s after joining: leader phase %s, same map %s, invite cross-layer %s", waited,
+    tostring(phase), tostring(sameZone), tostring(a.crossShard))
+  if phase == LB.SHARDING and sameZone and waited < HOLD_FOR then
+    a.holding = true
+    LB.After(HOLD_POLL, Verdict, a, join)
+    LB.Refresh()
+    return
+  end
+  a.holding = nil
   Leave(a, "verdict")
-  if (phase == LB.SHARDING and sameZone) or Limit.Likely() then
+  if phase == LB.SHARDING and sameZone and not Limit.Likely() then
+    Retry("not moved", "Not moved · retrying")
+  elseif a.crossShard == true or Limit.Likely() then
     local n = Limit.Refused()
     local left = Limit.Left() or HOUR
-    Finish("refused by the game (" .. n .. " swaps this hour)", "Refused · " .. n .. " this hour",
+    Finish("refused by the game: host pulled to you (" .. n .. " swaps this hour)", "Refused · host pulled to you",
       "Reset in " .. LB.Countdown(left))
   else
     Retry("same", "Same layer · retrying")
@@ -806,8 +832,22 @@ local function IsLate(key)
   return lastAsk and Now() < lateUntil and (lastAsk.asked[key] or lastAsk.offers[key])
 end
 
-local function Wanted(a, key)
-  return a.offers[key] or a.asked[key] or (a.anyUntil and Now() < a.anyUntil)
+-- Friends and guildmates who invite while anyone may (AllowAny) are left to
+-- the player: theirs is most likely an ordinary invite.
+local function Known(name)
+  if ARLE:IsGuildmate(name) then
+    return true
+  end
+  local api = C_FriendList
+  local info = api and type(api.GetFriendInfo) == "function" and Lib.Call(api.GetFriendInfo, name)
+  return type(info) == "table"
+end
+
+local function Wanted(a, key, name)
+  if a.offers[key] or a.asked[key] then
+    return true
+  end
+  return a.anyUntil and Now() < a.anyUntil and not Known(name) or false
 end
 
 function Swap.Accept()
@@ -835,8 +875,13 @@ local function OnInvite(_, name, _, _, _, _, isCrossShard)
     end
     return
   end
-  if not Wanted(a, key) then
-    LB.Step("invite from %s, who we didn't ask: left to you", name)
+  if not Wanted(a, key, name) then
+    LB.Step("invite from %s, who we didn't ask (or a friend / guildmate): left to you", name)
+    return
+  end
+  if movedBack[key] and Now() - movedBack[key] < MOVED_BACK_AVOID then
+    Decline(name, "moved back lately")
+    a.refused[key] = true
     return
   end
   if Plain(isCrossShard) == false or a.refused[key] then
@@ -846,6 +891,7 @@ local function OnInvite(_, name, _, _, _, _, isCrossShard)
     return
   end
   a.host, a.hostKey = name, key
+  a.crossShard = Plain(isCrossShard)
   F.char.invitedAt = GetTime()
   Stats.Note("invite")
   LB.Step("invite from %s (cross-layer: %s)", name, tostring(Plain(isCrossShard)))
@@ -903,12 +949,15 @@ local function OnSwapTransfer()
     SetPhase(a, "moved")
     Limit.Moved()
     LB.Moved("swap", a.host)
-    if F.db.auto ~= false then
+    if F.db.autoLeave ~= false then
       a.leaveAt = Now() + LEAVE_AFTER
       LB.After(LEAVE_AFTER, LeaveAfterMove, a)
     end
     LB.Refresh()
   elseif a.leftAt and Now() - a.leftAt <= MOVED_BACK_WATCH then
+    if a.hostKey then
+      movedBack[a.hostKey] = Now()
+    end
     LB.Moved("moved back")
     Finish("moved back", "Moved back · try again")
   end
@@ -1074,9 +1123,39 @@ local function LastMove()
   return last
 end
 
+-- Listed in the Group Finder, or queued for a dungeon or a battleground: a
+-- guest joining our group could cost us that place.
+local function Queued()
+  local lfg = C_LFGList
+  if lfg and type(lfg.HasActiveEntryInfo) == "function" and Lib.Call(lfg.HasActiveEntryInfo) == true then
+    return true
+  end
+  if type(GetLFGMode) == "function" and type(NUM_LE_LFG_CATEGORYS) == "number" then
+    for cat = 1, NUM_LE_LFG_CATEGORYS do
+      local mode = Plain((Lib.Call(GetLFGMode, cat)))
+      if mode == "queued" or mode == "proposal" or mode == "suspended" then
+        return true
+      end
+    end
+  end
+  if type(GetBattlefieldStatus) == "function" then
+    local max = type(GetMaxBattlefieldID) == "function" and tonumber((Lib.Call(GetMaxBattlefieldID))) or 3
+    for i = 1, max do
+      local status = Plain((Lib.Call(GetBattlefieldStatus, i)))
+      if status == "queued" or status == "confirm" then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 local function Blocked()
   if not F.db.host then
     return "off"
+  end
+  if not F.db.hostWhileQueued and Queued() then
+    return "queued"
   end
   if LB.InInstance() then
     return "instance"

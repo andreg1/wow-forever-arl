@@ -3,7 +3,8 @@
 --
 -- AutoLayer asks and hosts with chat lines in its "layer" channels: "layer"
 -- and one per realm and day, "layer" .. adler32-hex("<realm>-<date>") for the
--- three date spellings dd-mm-yyyy, yyyy-mm-dd and mm-dd-yyyy. An ask reads
+-- three date spellings dd-mm-yyyy, yyyy-mm-dd and mm-dd-yyyy. ARL joins only
+-- the first of them that the game lets it in (FirstOpen). An ask reads
 -- "<SEG> <ALZxxxx> inv layer": SEG the continent segment, xxxx the zone's map
 -- id in four letters (base 26). Lines with digits are numbered asks
 -- (NovaWorldBuffs layers) and skipped.
@@ -146,10 +147,15 @@ local function Decode(code)
   return v >= 1 and v or nil
 end
 
-local function OnJoined(name, id, why)
-  if not id then
-    failed[name] = true
-    LB.Log("autolayer-channel", name, why)
+-- AutoLayer hosts sit in all of its channels and its askers post in "layer"
+-- first, so one is enough (0.34.0: ARL kept all four, filling the player's
+-- channel list). The next is joined only when the game refuses the one
+-- before (a refused channel takes a slot until logout anyway).
+local function FirstOpen()
+  for _, name in ipairs(names) do
+    if not failed[name] and not LB.ChannelRefused(name) then
+      return name
+    end
   end
 end
 
@@ -157,16 +163,34 @@ local function Wanted()
   return F.db.host or F.db.askAutoLayer ~= false
 end
 
-local function JoinAll()
+local JoinOne
+
+local function OnJoined(name, id, why)
+  if id then
+    return
+  end
+  joined = false
+  LB.Log("autolayer-channel", name, why)
+  if LB.Refusal(why) then
+    failed[name] = true
+    JoinOne()
+  end
+end
+
+JoinOne = function()
   if not ready or joined or not Wanted() then
     return
   end
-  joined = true
-  for _, name in ipairs(names) do
-    if not failed[name] then
-      LB.JoinChannel(NET.id, name, nil, OnJoined)
-    end
+  local name = FirstOpen()
+  if not name then
+    return
   end
+  joined = true
+  LB.LeaveChannels(NET.id, { [name] = true })
+  LB.JoinChannel(NET.id, name, nil, OnJoined)
+end
+local JoinAll = function()
+  JoinOne()
 end
 
 local function PostChannel()

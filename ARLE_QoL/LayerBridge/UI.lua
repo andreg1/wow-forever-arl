@@ -1,10 +1,12 @@
--- Layer Bridge: the box (layer, status, Host, Swap), its minimized pill and
--- its three drawers (Network, History, Options). Built from Kit.Card so it
--- follows the ARL theme; laid out like Layer Anarchy's box for usability:
--- one big Swap button that turns into Stop / Ask more / Leave, a Host
--- toggle beside it, a coloured edge for the state, the drawers' icons on top.
--- The box holds no secure button (the Swap key binding is the host's own
--- button), so it can be moved, shown and hidden in combat.
+-- Layer Bridge: the box (layer, status, Host, Swap) and its three drawers
+-- (Networks, History, Options). Built from Kit.Panel, Leveling BiS's side
+-- panel in the ARL theme (0.34.0): the layers sign and "Layer B" on the title
+-- band, the drawers' signs (nodes, clock, cog) on its right; a click on the
+-- title folds the box to that band alone, with the status and a small Swap
+-- button on it (Layer Anarchy's slim bar), and a drag moves it. The sign
+-- takes the state's colour: green while swapping, amber on trouble, gold
+-- while hosting. The box holds no secure button (the Swap key binding is the
+-- host's own button), so it can be moved, shown and hidden in combat.
 local _, ns = ...
 local LB = ns.LayerBridge
 if not LB then
@@ -15,33 +17,22 @@ local F = LB.F
 local Kit = ARLE.UI.Kit
 local Skin = ARLE.Skin
 
-local W, HUD_W, GLYPH, GLYPH_GAP, BTN_H, HOST_W = 252, 150, 16, 3, 22, 84
+local W, BTN_H, HOST_W, MINI_W = 252, 22, 84, 46
 local ROW_H, COL_W, PILL_W = 15, 40, 34
 local DEFAULT_Y = -200
-local ICON = {
-  layer = "Interface\\Icons\\Spell_Arcane_Blink",
-  network = "Interface\\Icons\\INV_Misc_Spyglass_02",
-  history = "Interface\\Icons\\INV_Misc_PocketWatch_01",
-  options = "Interface\\Icons\\INV_Misc_Gear_01",
-  -- (themed text buttons: Blizzard's plus / minus / stop art looked out of
-  -- place in the ARL theme)
-  minimize = "text:-",
-  expand = "text:+",
-  close = "text:x",
-}
--- status text colours, and the edge colour per state
+local SIGN = { layer = "SignLayers", network = "SignSpec", history = "SignAnyTime", options = "PanelSettings" }
+-- status text colours, and the sign's colour per state
 local TONE = {
   idle = { 0.73, 0.73, 0.71 }, swap = { 0.37, 0.85, 0.54 }, fail = { 0.94, 0.65, 0.29 },
   host = { 0.91, 0.80, 0.42 }, off = { 0.46, 0.47, 0.49 }, warn = { 0.94, 0.65, 0.29 },
 }
-local EDGE = { swap = { 0.25, 0.75, 0.42 }, fail = { 0.88, 0.57, 0.18 }, host = { 0.85, 0.72, 0.29 } }
+local EDGE = { swap = { 0.37, 0.85, 0.54 }, fail = { 0.94, 0.65, 0.29 }, host = { 0.91, 0.80, 0.42 } }
 
 local UI = {}
 LB.UI = UI
 
-local box, hud, open
+local box, open
 local drawers = {}
-local glyphs = {}
 
 local function Scale()
   return math.max(0.5, (tonumber(F.db.scale) or 100) / 100)
@@ -55,53 +46,31 @@ local function Tip(frame, title, text)
   F:Script(frame, "OnLeave", GameTooltip_Hide)
 end
 
-local function Glyph(parent, file, title, text, onClick)
-  local label = file:match("^text:(.+)$")
-  if label then
-    -- The theme's own small button, like every other ARL window's.
-    local tb = Kit.SmallButton(parent, label, GLYPH + 2)
-    tb:SetHeight(GLYPH)
-    F:Script(tb, "OnClick", onClick)
-    Tip(tb, title, text)
-    return tb
-  end
-  local b = CreateFrame("Button", nil, parent)
-  b:SetSize(GLYPH, GLYPH)
-  b.tex = b:CreateTexture(nil, "ARTWORK")
-  b.tex:SetAllPoints()
-  b.tex:SetTexture(file)
-  if file:find("Icons") then
-    b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  end
-  local hl = b:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetAllPoints()
-  hl:SetColorTexture(1, 1, 1, 0.2)
-  F:Script(b, "OnClick", onClick)
-  Tip(b, title, text)
-  return b
-end
-
-local function SetDrag(f)
-  if F.db.locked then
-    f:RegisterForDrag()
-  else
-    f:RegisterForDrag("LeftButton")
-  end
-end
-
 -------------------------------------------------------------------------------
 -- Drawers
 -------------------------------------------------------------------------------
 
 local function PlaceDrawer(d)
-  local anchor = box:IsShown() and box or hud
   d:SetScale(Scale())
+  -- docked: beside the column, away from the screen's edge (ARLE.UI.Dock)
+  if ARLE.UI.Dock and ARLE.UI.Dock:PlaceExtra(F.id, d) then
+    return
+  end
   d:ClearAllPoints()
-  local bottom = anchor:GetBottom() or 0
-  if bottom * anchor:GetEffectiveScale() - d:GetHeight() * d:GetEffectiveScale() > 0 then
-    d:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+  local bottom = box:GetBottom() or 0
+  if bottom * box:GetEffectiveScale() - d:GetHeight() * d:GetEffectiveScale() > 0 then
+    d:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -2)
   else
-    d:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 2)
+    d:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 0, 2)
+  end
+end
+
+local function PaintSigns()
+  if not box then
+    return
+  end
+  for key, b in pairs(box.drawerSigns or {}) do
+    b:SetLit(open ~= nil and open == drawers[key])
   end
 end
 
@@ -110,6 +79,7 @@ local function CloseDrawer()
     open:Hide()
     open = nil
   end
+  PaintSigns()
 end
 
 local function ToggleDrawer(key)
@@ -118,31 +88,33 @@ local function ToggleDrawer(key)
     return CloseDrawer()
   end
   CloseDrawer()
+  if box and F.db.minimized then
+    ARLE:SetOption(F.id, "minimized", false)
+  end
   open = d
   d.sync()
   d:Show()
   PlaceDrawer(d)
+  PaintSigns()
 end
 UI.ToggleDrawer = ToggleDrawer
 
--- A Kit.Card with a title, a close glyph and a body frame below the title.
+-- A Kit.Panel with the drawer's sign and title on its band, its close cross,
+-- and a body frame under the band.
 local function Drawer(key, title)
-  local C = Kit.CARD
-  local d = Kit.Card(F, { width = W })
+  local d = Kit.Panel(F, { width = W, icon = SIGN[key], title = title, close = CloseDrawer })
   d:SetFrameStrata("MEDIUM")
-  d:EnableMouse(true)
-  d:SetLines(title)
-  d.close = Glyph(d, ICON.close, "Close", nil, CloseDrawer)
-  d.close:SetPoint("TOPRIGHT", -C.pad, -C.pad + 1)
-  d.text:SetPoint("RIGHT", d.close, "LEFT", -4, 0)
-  d.body = CreateFrame("Frame", nil, d)
-  d.body:SetPoint("TOPLEFT", d.text, "BOTTOMLEFT", 0, -6)
-  d.body:SetPoint("RIGHT", -C.pad, 0)
-  d.body:SetHeight(1)
   function d.SetBody(h)
-    d.body:SetHeight(math.max(1, h))
-    d.extra = h + 6
-    d:Fit()
+    d:SetBodyHeight(math.max(1, h))
+  end
+  -- A control on the band, left of the close cross (right to left).
+  function d.OnBand(frame, gap)
+    frame:SetParent(d)
+    frame:SetFrameLevel(d.head:GetFrameLevel() + 2)
+    frame:ClearAllPoints()
+    frame:SetPoint("RIGHT", d.bandLeft or d.close, "LEFT", -(gap or 6), 0)
+    d.bandLeft = frame
+    d.status:SetPoint("RIGHT", frame, "LEFT", -4, 0)
   end
   drawers[key] = d
   return d
@@ -217,8 +189,8 @@ local netRows, grid = {}, {}
 local function BuildNetwork()
   local d = Drawer("network", "Networks")
   local seg = CreateFrame("Frame", nil, d)
-  seg:SetSize(90, 16)
-  seg:SetPoint("RIGHT", d.close, "LEFT", -6, 0)
+  seg:SetSize(88, 16)
+  d.OnBand(seg) -- (on the band before its buttons are made, so they sit over it)
   d.seg = Kit.FilterButtons(seg, {
     { key = "hour", label = "1h", width = 30, tip = "The last hour" },
     { key = "session", label = "Session", width = 56, tip = "Since you logged in" },
@@ -228,7 +200,6 @@ local function BuildNetwork()
     F.char.statsWindow = key
     d.sync()
   end)
-  d.text:SetPoint("RIGHT", seg, "LEFT", -4, 0)
   local body = d.body
   local y = Header(body, 0, { "Seen", "Talking", "Hosts" }, "Network", PILL_W + 4)
   for _, net in ipairs(LB.nets) do
@@ -320,8 +291,7 @@ local histRows = {}
 local function BuildHistory()
   local d = Drawer("history", "Layers you've been on")
   d.clear = Kit.SmallButton(d, "Clear", 48)
-  d.clear:SetPoint("RIGHT", d.close, "LEFT", -6, 0)
-  d.text:SetPoint("RIGHT", d.clear, "LEFT", -4, 0)
+  d.OnBand(d.clear)
   F:Script(d.clear, "OnClick", function(self)
     if self.armedAt and GetTime() - self.armedAt < 4 then
       self.armedAt = nil
@@ -350,7 +320,7 @@ local function BuildHistory()
     for i, e in ipairs(list) do
       local r = histRows[i]
       if not r then
-        r = Kit.SmallButton(d.body, "", W - 2 * Kit.CARD.pad - Kit.CARD.edge)
+        r = Kit.SmallButton(d.body, "", W - 2 * (Kit.PANEL.pad + Skin.EDGE))
         r:SetHeight(18)
         local fs = r:GetFontString()
         if fs then
@@ -417,7 +387,11 @@ local checks = {}
 local OPTIONS = {
   { "host", "Host for others" },
   { "hostWhileFlying", "Host while flying" },
-  { "auto", "Accept and leave automatically" },
+  { "hostWhileQueued", "Host while queued" },
+  { "auto", "Accept invites automatically" },
+  { "autoLeave", "Leave the host's group automatically" },
+  { "swapWhileDead", "Swap while dead" },
+  { "safeMode", "Safe mode: no LayerSwap hosts while dead" },
   { "askAutoLayer", "Ask AutoLayer hosts too" },
   { "avoidVisited", "Don't go back to visited layers" },
   { "sound", "Sound when moved" },
@@ -475,11 +449,13 @@ local function BuildOptions()
     r:SetHeight(20)
     r:SetPoint("TOPLEFT", 0, -y)
     r:SetPoint("TOPRIGHT", 0, -y)
+    -- (Leveling BiS's toggle row: the label on the left, the switch on the right)
     local c = Kit.Check(r)
-    c:SetSize(20, 20)
-    c:SetPoint("LEFT", -2, 0)
+    c:SetPoint("RIGHT", 2, 0)
     local fs = Kit.Text(r, "GameFontHighlightSmall")
-    fs:SetPoint("LEFT", c, "RIGHT", 2, 0)
+    fs:SetPoint("LEFT", 0, 0)
+    fs:SetPoint("RIGHT", c, "LEFT", -4, 0)
+    fs:SetWordWrap(false)
     fs:SetText(label)
     local function Flip()
       ARLE:SetOption(F.id, key, not F.db[key])
@@ -516,7 +492,7 @@ local function BuildOptions()
 end
 
 -------------------------------------------------------------------------------
--- The box and the minimized pill
+-- The box (folded: its title band, with the status and a small Swap)
 -------------------------------------------------------------------------------
 
 local function PlaceAll()
@@ -525,7 +501,7 @@ local function PlaceAll()
   end
 end
 
--- Quick clicks in a row on Swap or the pill: the third one while the swap
+-- Quick clicks in a row on Swap (or the folded bar's): the third one while the swap
 -- limit's wait runs asks anyway (forceTriple). Returns true when it forced.
 local TRIPLE_GAP = 0.5 -- s between two clicks of one triple-click
 local clicks = { n = 0, at = 0 }
@@ -557,37 +533,79 @@ local function SwapTip()
   return table.concat(lines, "\n")
 end
 
+local function Folded()
+  return F.db.minimized and true or false
+end
+
+-- Folded, the band carries the status and the small Swap button (the signs
+-- make room); unfolded, the signs and nothing after the title.
+local function LayBand()
+  local folded = Folded()
+  for _, b in ipairs(box.signs) do
+    b:SetShown(not folded)
+  end
+  box.mini:SetShown(folded)
+  if folded then
+    box.caret:ClearAllPoints()
+    box.caret:SetPoint("RIGHT", box.mini, "LEFT", -4, 0)
+    box.status:ClearAllPoints()
+    box.status:SetPoint("LEFT", box.title, "RIGHT", 6, 0)
+    box.status:SetPoint("RIGHT", box.caret, "LEFT", -4, 0)
+  else
+    box:Lay()
+  end
+end
+
 local function BuildBox()
-  local C = Kit.CARD
-  box = Kit.Card(F, { width = W, icon = true, titleFont = "GameFontNormalLarge",
-    move = { y = DEFAULT_Y, onMoved = PlaceAll } })
-  box.icon:SetTexture(ICON.layer)
-  -- the drawers' icons, top right
-  local x = -C.pad
+  local P = Kit.PANEL
+  box = Kit.Panel(F, { width = W, icon = SIGN.layer, title = LB.Label(),
+    folded = Folded,
+    onFold = function(folded)
+      if folded then
+        CloseDrawer()
+      end
+      ARLE:SetOption(F.id, "minimized", folded)
+    end,
+    move = { y = DEFAULT_Y, onMoved = PlaceAll, dock = { id = F.id, width = W } },
+    onEnter = function(head)
+      Kit.SimpleTooltip(head, "Layer Bridge", (Folded() and "Click to show the whole box." or "Click to fold it to "
+        .. "this bar.") .. " Drag to move it.")
+    end,
+    onLeave = GameTooltip_Hide,
+  })
+  box.drawerSigns = {}
   local list = {
-    { "minimize", ICON.minimize, "Minimize", "Shrink to a small pill (click it to come back).", function()
-      ARLE:SetOption(F.id, "minimized", true)
-    end },
-    { "options", ICON.options, "Options", nil, function() ToggleDrawer("options") end },
-    { "history", ICON.history, "History", "The layers you've been on in the last 6 hours; click one to go back.",
-      function() ToggleDrawer("history") end },
-    { "network", ICON.network, "Networks", "Who's on each network, your swaps and your hosting.",
-      function() ToggleDrawer("network") end },
+    { "options", "Options", nil },
+    { "history", "History", "The layers you've been on in the last 6 hours; click one to go back." },
+    { "network", "Networks", "Who's on each network, your swaps and your hosting." },
   }
   for _, g in ipairs(list) do
-    local b = Glyph(box, g[2], g[3], g[4], g[5])
-    b:SetPoint("TOPRIGHT", x, -C.pad + 1)
-    x = x - GLYPH - GLYPH_GAP
-    glyphs[#glyphs + 1] = b
+    local key = g[1]
+    box.drawerSigns[key] = box:AddSign(SIGN[key], { g[2], g[3] }, function()
+      ToggleDrawer(key)
+    end)
   end
-  box.text:SetPoint("RIGHT", glyphs[#glyphs], "LEFT", -4, 0)
-  box.text:SetWordWrap(false)
-  box.sub:SetWordWrap(false)
-  box.sub:SetPoint("RIGHT", -C.pad, 0)
 
-  box.hostBtn = Kit.Button(box, "Host: Off", HOST_W)
+  -- the folded bar's Swap
+  box.mini = Kit.SmallButton(box, "Swap", MINI_W)
+  box.mini:SetFrameLevel(box.head:GetFrameLevel() + 2)
+  box.mini:SetPoint("TOPRIGHT", -(Skin.EDGE + 6), -(Skin.EDGE + (box.bandH - Kit.CARD.button) / 2))
+  F:Script(box.mini, "OnClick", SwapClick)
+  Tip(box.mini, "Swap layer", SwapTip)
+
+  local body = box.body
+  box.line = Kit.Text(body, "GameFontNormalSmall")
+  box.line:SetPoint("TOPLEFT", 0, 0)
+  box.line:SetPoint("TOPRIGHT", 0, 0)
+  box.line:SetWordWrap(false)
+  box.note = Kit.Text(body, "GameFontDisableSmall")
+  box.note:SetPoint("TOPLEFT", box.line, "BOTTOMLEFT", 0, -3)
+  box.note:SetPoint("RIGHT", 0, 0)
+  box.note:SetWordWrap(true)
+
+  box.hostBtn = Kit.Button(body, "Host: Off", HOST_W)
   box.hostBtn:SetHeight(BTN_H)
-  box.hostBtn:SetPoint("BOTTOMLEFT", C.pad + C.edge, C.pad)
+  box.hostBtn:SetPoint("BOTTOMLEFT", 0, 0)
   F:Script(box.hostBtn, "OnClick", function()
     ARLE:SetOption(F.id, "host", not F.db.host)
   end)
@@ -598,82 +616,55 @@ local function BuildBox()
       .. (F.db.host and why and why ~= "off" and ("\n\nPaused now: " .. why) or "")
   end)
 
-  box.swapBtn = Kit.Button(box, "Swap", 100)
+  box.swapBtn = Kit.Button(body, "Swap", 100)
   box.swapBtn:SetHeight(BTN_H)
   box.swapBtn:SetPoint("BOTTOMLEFT", box.hostBtn, "BOTTOMRIGHT", 4, 0)
-  box.swapBtn:SetPoint("RIGHT", -C.pad, 0)
+  box.swapBtn:SetPoint("RIGHT", 0, 0)
   F:Script(box.swapBtn, "OnClick", SwapClick)
   Tip(box.swapBtn, "Swap layer", SwapTip)
 
-  box.noticeBtn = Kit.Button(box, "", 100)
+  box.noticeBtn = Kit.Button(body, "", 100)
   box.noticeBtn:SetHeight(BTN_H)
   box.noticeBtn:SetPoint("BOTTOMLEFT", box.hostBtn, "TOPLEFT", 0, 4)
-  box.noticeBtn:SetPoint("RIGHT", -C.pad, 0)
+  box.noticeBtn:SetPoint("RIGHT", 0, 0)
   box.noticeBtn:Hide()
   F:Script(box.noticeBtn, "OnClick", function(self)
     if self.onClick then
       self.onClick()
     end
   end)
-  box.extra = 6 + BTN_H
+  box.place()
 end
 
-local function BuildHud()
-  local C = Kit.CARD
-  hud = Kit.Card(F, { width = HUD_W, icon = true, move = { y = DEFAULT_Y, onMoved = PlaceAll } })
-  hud.icon:SetTexture(ICON.layer)
-  hud.icon:SetSize(24, 24)
-  hud.expand = Glyph(hud, ICON.expand, "Expand", "Show the whole box.", function()
-    ARLE:SetOption(F.id, "minimized", false)
-  end)
-  hud.expand:SetPoint("TOPRIGHT", -C.pad, -C.pad + 1)
-  hud.text:SetPoint("RIGHT", hud.expand, "LEFT", -2, 0)
-  hud.text:SetWordWrap(false)
-  hud.sub:SetWordWrap(false)
-  -- A click that isn't a drag swaps (like the big button).
-  F:Script(hud, "OnMouseDown", function(self)
-    self.downAt = { self:GetCenter() }
-  end)
-  F:Script(hud, "OnMouseUp", function(self, button)
-    local x, y = self:GetCenter()
-    local d = self.downAt
-    self.downAt = nil
-    if button == "LeftButton" and d and d[1] == x and d[2] == y and self:IsMouseOver() then
-      SwapClick()
-    end
-  end)
-  Tip(hud, "Layer Bridge", function()
-    return "Click: " .. (LB.Swap.Busy() and "stop / ask more" or "swap layer") .. ". Drag to move. + shows the box."
-      .. ((LB.Limit.Left() and F.db.forceTriple ~= false and not LB.Swap.Busy())
-        and "\nOn cooldown: triple-click to try anyway." or "")
-  end)
-end
-
-local function Paint(card, v)
-  local edge = EDGE[v.border]
-  if edge then
-    card:SetAccent(edge[1], edge[2], edge[3])
-  else
-    card:SetAccent()
-  end
-  local tone = TONE[v.tone] or TONE.idle
-  local note = v.notice and v.notice.text ~= "" and v.notice.text or nil
-  card:SetLines(v.label, v.status or "", card == box and note or nil)
-  local ar, ag, ab = Skin:Accent()
-  card.text:SetTextColor(ar, ag, ab)
-  card.sub:SetTextColor(tone[1], tone[2], tone[3])
-  if card.icon then
-    card.icon:SetDesaturated(v.tone == "off")
-  end
+local function TextH(fs)
+  return fs:IsShown() and (fs:GetText() or "") ~= "" and fs:GetStringHeight() or 0
 end
 
 local function DrawBox(v)
+  local edge = EDGE[v.border]
+  if edge then
+    box:SetIconColor(edge[1], edge[2], edge[3])
+  else
+    box:SetIconColor()
+  end
+  box.icon:SetDesaturated(v.tone == "off")
+  local tone = TONE[v.tone] or TONE.idle
+  box:SetTitle(v.label)
+  local folded = Folded()
+  LayBand()
+  box:SetStatus(folded and v.status or "", tone[1], tone[2], tone[3])
+  box.mini:SetText(v.swapText or "Swap")
+  box.mini:SetEnabled(v.swapEnabled ~= false)
+
+  box.line:SetText(v.status or "")
+  box.line:SetTextColor(tone[1], tone[2], tone[3])
+  local note = v.notice and v.notice.text ~= "" and v.notice.text or nil
+  box.note:SetText(note or "")
+  box.note:SetShown(note ~= nil)
   local btn = v.notice and v.notice.button
   box.noticeBtn.onClick = btn and btn.onClick or nil
   box.noticeBtn:SetText(btn and btn.text or "")
   box.noticeBtn:SetShown(btn ~= nil)
-  box.extra = 6 + BTN_H + (btn and BTN_H + 4 or 0)
-  Paint(box, v)
   box.hostBtn:SetText(v.host and "Host: On" or "Host: Off")
   local hfs = box.hostBtn:GetFontString()
   if hfs then
@@ -685,6 +676,8 @@ local function DrawBox(v)
   end
   box.swapBtn:SetText(v.swapText or "Swap")
   box.swapBtn:SetEnabled(v.swapEnabled ~= false)
+  local h = TextH(box.line) + (note and (3 + TextH(box.note)) or 0) + 8 + BTN_H + (btn and BTN_H + 4 or 0)
+  box:SetBodyHeight(math.ceil(h))
 end
 
 function UI.Refresh()
@@ -692,63 +685,42 @@ function UI.Refresh()
     return
   end
   local s = Scale()
-  for _, f in ipairs({ box, hud }) do
-    if f:GetScale() ~= s then
-      f:SetScale(s)
-      f.place()
-    end
-    SetDrag(f)
+  if box:GetScale() ~= s then
+    box:SetScale(s)
+    box.place()
   end
+  box:SetLocked(F.db.locked)
   if not F._active or F.db.button == false or LB.InInstance() then
     box:Hide()
-    hud:Hide()
     CloseDrawer()
     return
   end
-  local v = LB.View()
-  if F.db.minimized then
-    box:Hide()
-    Paint(hud, v)
-    hud:Show()
-  else
-    hud:Hide()
-    DrawBox(v)
-    box:Show()
-  end
+  DrawBox(LB.View())
+  box:Show()
   if open then
     open.sync()
     PlaceDrawer(open)
   end
 end
 
--- Fades the drawers' icons in while the mouse is on the box.
+-- (0.34.0: the signs no longer fade, as on Leveling BiS's panels.)
 function UI.Hover()
-  if not box or not box:IsShown() then
-    return
-  end
-  local hot = box:IsMouseOver() or open ~= nil
-  for _, g in ipairs(glyphs) do
-    g:SetAlpha(hot and 1 or 0.35)
-  end
 end
 
 function UI.Init()
   if not box then
     BuildBox()
-    BuildHud()
     BuildNetwork()
     BuildHistory()
     BuildOptions()
   end
   box.place()
-  hud.place()
   UI.Refresh()
 end
 
 function UI.Placed()
   if box then
     box.place()
-    hud.place()
     PlaceAll()
   end
 end
@@ -756,11 +728,10 @@ end
 function UI.Hide()
   if box then
     box:Hide()
-    hud:Hide()
   end
   CloseDrawer()
 end
 
 function UI.Shown()
-  return box ~= nil and (box:IsShown() or hud:IsShown()), box
+  return box ~= nil and box:IsShown(), box
 end

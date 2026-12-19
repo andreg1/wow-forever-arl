@@ -1,14 +1,19 @@
 -- GPH Tracker: the widget and its history drawer.
 --
--- The widget is a Kit.Card (so it follows the ARL theme), 232 px wide:
---   top row     a state dot, the session clock, gold per hour (accent colour)
---   second row  the profit, then play / pause, stop, reset (two clicks), + and x
--- "+" unfolds the breakdown (items, coin, quest gold, used, repairs, the
--- real change in your gold) and a list with three views: Log (newest first),
--- Loot and Used (by value). The pocket watch opens the drawer of saved
--- sessions below (or above) the widget: click one to see it in the widget,
--- x twice deletes it. Buttons fade until the mouse is over it (fade).
--- The glyphs are our own art (Media/GPHGlyphs.tga, tools/gph_tga.py), tinted.
+-- The widget is a Kit.Panel, Leveling BiS's side panel in the ARL theme
+-- (0.34.0), 232 px wide:
+--   title band  the coins sign (the accent while running, amber paused, grey
+--               idle), the session clock, gold per hour on the right (accent),
+--               the history (clock) and settings (cog) signs, the close cross
+--   under it    the profit, then play / pause, stop, reset (two clicks)
+-- A click on the title band unfolds the breakdown (items, coin, quest gold,
+-- used, repairs, the real change in your gold) and a list with three views:
+-- Log (newest first), Loot and Used (by value); another folds it (no +/-
+-- buttons, the user's call 2026-12-19). The clock sign opens the drawer of
+-- saved sessions below (or above) the widget: click one to see it in the
+-- widget, x twice deletes it. Buttons fade until the mouse is over it (fade).
+-- The play / stop / reset glyphs are our own art (Media/GPHGlyphs.tga,
+-- tools/gph_tga.py), tinted.
 -- No secure button anywhere, so it can be shown, moved and hidden in combat.
 local _, ns = ...
 local G = ns.GPH
@@ -23,12 +28,13 @@ local Kit = ARLE.UI.Kit
 local Skin = ARLE.Skin
 
 local W = 232           -- widget width
-local TOP_H = 38        -- the two top rows
-local BTN = 16          -- button height
+local TOP_H = 18        -- the row under the title band
+local BTN = 18          -- button height
 local ROW_H = 16        -- a list row
 local ROWS = 8          -- list rows shown (the rest scroll)
 local HIST_W = 280
 local HIST_ROW = 28
+local SIGN_HISTORY, SIGN_OPTIONS, SIGN_COIN = "SignAnyTime", "PanelSettings", "SignCoin"
 local HIST_ROWS = 7
 local ARM = 3           -- s a two-click button stays armed
 local FADED = 0.3       -- button alpha while the mouse is elsewhere
@@ -37,8 +43,6 @@ local DEFAULT_X, DEFAULT_Y = 420, 200
 local GLYPHS = "Interface\\AddOns\\ARLE_QoL\\Media\\GPHGlyphs"
 local GLYPH = { play = 0, pause = 1, stop = 2, reset = 3 }
 local ICON = {
-  history = "Interface\\Icons\\INV_Misc_PocketWatch_01",
-  options = "Interface\\Icons\\INV_Misc_Gear_01",
   coin = "Interface\\Icons\\INV_Misc_Coin_01",
   quest = "Interface\\Icons\\INV_Misc_Note_01",
   repairs = "Interface\\Icons\\Trade_BlackSmithing",
@@ -90,29 +94,11 @@ local function SetGlyph(b, name)
   b.glyph:SetTexCoord(i / 4, (i + 1) / 4, 0, 1)
 end
 
--- The theme's small button with one of our glyphs on it.
+-- Leveling BiS's sign button (a flat 24 x 18 button) with one of our glyphs.
 local function GlyphButton(parent, name)
-  local b = Kit.SmallButton(parent, "", BTN + 2)
-  b:SetSize(BTN + 2, BTN)
-  b.glyph = b:CreateTexture(nil, "OVERLAY")
-  b.glyph:SetTexture(GLYPHS)
-  b.glyph:SetSize(12, 12)
-  b.glyph:SetPoint("CENTER")
+  local b = Skin:SignButton(parent, GLYPHS, BTN + 6, BTN, 12)
+  b.glyph = b.sign
   SetGlyph(b, name)
-  return b
-end
-
--- An icon button (the game's icons), like Layer Bridge's drawer icons.
-local function IconButton(parent, file)
-  local b = CreateFrame("Button", nil, parent)
-  b:SetSize(BTN, BTN)
-  b.tex = b:CreateTexture(nil, "ARTWORK")
-  b.tex:SetAllPoints()
-  b.tex:SetTexture(file)
-  b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  local hl = b:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetAllPoints()
-  hl:SetColorTexture(1, 1, 1, 0.2)
   return b
 end
 
@@ -127,7 +113,7 @@ local function PaintArmed(b)
     if on then
       b.glyph:SetVertexColor(TONE.armed[1], TONE.armed[2], TONE.armed[3])
     else
-      b.glyph:SetVertexColor(0.9, 0.9, 0.9)
+      b.glyph:SetVertexColor(0.79, 0.8, 0.83)
     end
   else
     local fs = b:GetFontString()
@@ -351,6 +337,10 @@ local function PlaceHistory()
     return
   end
   hist:SetScale(card:GetScale())
+  -- docked: beside the column, away from the screen's edge (ARLE.UI.Dock)
+  if ARLE.UI.Dock and ARLE.UI.Dock:PlaceExtra(F.id, hist) then
+    return
+  end
   hist:ClearAllPoints()
   local bottom = card:GetBottom() or 0
   if bottom * card:GetEffectiveScale() - hist:GetHeight() * hist:GetEffectiveScale() > 0 then
@@ -491,18 +481,17 @@ local function PaintHistory()
 end
 
 local function BuildHistory()
-  local C = Kit.CARD
-  hist = Kit.Card(F, { width = HIST_W })
-  hist:EnableMouse(true)
-  hist:SetLines("Past sessions")
-  hist.rows = {}
-  hist.close = Kit.SmallButton(hist, "x", 18)
-  hist.close:SetPoint("TOPRIGHT", -C.pad, -C.pad + 1)
-  F:Script(hist.close, "OnClick", function()
+  hist = Kit.Panel(F, { width = HIST_W, icon = SIGN_HISTORY, title = "Past sessions", close = function()
     hist:Hide()
-  end)
+    if card then
+      card.history:SetLit(false)
+    end
+  end })
+  hist.rows = {}
   hist.clear = Kit.SmallButton(hist, "Clear all", 60)
-  hist.clear:SetPoint("RIGHT", hist.close, "LEFT", -4, 0)
+  hist.clear:SetFrameLevel(hist.head:GetFrameLevel() + 2)
+  hist.clear:SetPoint("RIGHT", hist.close, "LEFT", -6, 0)
+  hist.status:SetPoint("RIGHT", hist.clear, "LEFT", -4, 0)
   TwoClicks(hist.clear, function()
     viewing = nil
     G.ClearHistory()
@@ -513,16 +502,13 @@ local function BuildHistory()
     return IsArmed(hist.clear) and nil or "Click twice."
   end)
   PaintArmed(hist.clear)
-  hist.text:SetPoint("RIGHT", hist.clear, "LEFT", -4, 0)
-  hist.scroll, hist.child = Kit.Scroll(hist)
-  hist.scroll:SetPoint("TOPLEFT", C.pad + C.edge, -(C.pad + 20))
-  hist.scroll:SetPoint("TOPRIGHT", -(C.pad + 18), -(C.pad + 20))
-  hist.scroll:SetHeight(HIST_ROWS * HIST_ROW)
-  hist.empty = Kit.Text(hist, "GameFontDisableSmall")
-  hist.empty:SetPoint("TOPLEFT", hist.scroll, "TOPLEFT", 4, -6)
+  hist.scroll, hist.child = Kit.Scroll(hist.body)
+  hist.scroll:SetPoint("TOPLEFT", 0, 0)
+  hist.scroll:SetPoint("BOTTOMRIGHT", -14, 0)
+  hist.empty = Kit.Text(hist.body, "GameFontDisableSmall")
+  hist.empty:SetPoint("TOPLEFT", 4, -6)
   hist.empty:SetText("No saved sessions yet. Stop a session to keep it here.")
-  hist.extra = HIST_ROWS * HIST_ROW + 6
-  hist:Fit()
+  hist:SetBodyHeight(HIST_ROWS * HIST_ROW)
 end
 
 function UI.ToggleHistory()
@@ -531,9 +517,11 @@ function UI.ToggleHistory()
   end
   if hist:IsShown() then
     hist:Hide()
+    card.history:SetLit(false)
     return
   end
   hist:Show()
+  card.history:SetLit(true)
   PlaceHistory()
   PaintHistory()
 end
@@ -543,11 +531,7 @@ end
 -------------------------------------------------------------------------------
 
 local function SetDrag()
-  if F.db.locked then
-    card:RegisterForDrag()
-  else
-    card:RegisterForDrag("LeftButton")
-  end
+  card:SetLocked(F.db.locked)
 end
 
 local function PlayTip()
@@ -586,12 +570,8 @@ local CELLS = {
 }
 
 local function BuildBody()
-  local C = Kit.CARD
-  local body = CreateFrame("Frame", nil, card)
-  body:SetPoint("TOPLEFT", C.pad + C.edge, -(C.pad + TOP_H))
-  body:SetPoint("RIGHT", -C.pad, 0)
-  card.body = body
-  local rule = Kit.Rule(body, 0.1)
+  local body = card.body
+  local rule = Kit.Rule(body, 0.08)
   rule:SetPoint("TOPLEFT", 0, -2)
   rule:SetPoint("TOPRIGHT", 0, -2)
 
@@ -614,7 +594,7 @@ local function BuildBody()
   body.grid = CreateFrame("Frame", nil, body)
   body.grid:SetHeight(3 * 14)
   body.cells = {}
-  local colW = (W - C.pad * 2 - C.edge - 10) / 2
+  local colW = (W - 2 * (Kit.PANEL.pad + Skin.EDGE) - 10) / 2
   for i, spec in ipairs(CELLS) do
     local c = Cell(body.grid)
     c:SetWidth(colW)
@@ -641,18 +621,6 @@ local function BuildBody()
     F.char.view = key
     UI.Refresh()
   end)
-  body.options = IconButton(body.tabs, ICON.options)
-  body.options:SetPoint("RIGHT", 0, 0)
-  F:Script(body.options, "OnClick", function()
-    ARLE:Open(F.id)
-  end)
-  Tip(body.options, "Settings", "Auto-start in dungeons, what counts, how items are valued.")
-  body.history = IconButton(body.tabs, ICON.history)
-  body.history:SetPoint("RIGHT", body.options, "LEFT", -4, 0)
-  F:Script(body.history, "OnClick", UI.ToggleHistory)
-  Tip(body.history, "Past sessions", "The sessions you stopped, with what each brought in.")
-  faders[#faders + 1] = body.options
-  faders[#faders + 1] = body.history
 
   card.scroll, card.child = Kit.Scroll(body)
   card.scroll:SetPoint("TOPLEFT", body.tabs, "BOTTOMLEFT", 0, -4)
@@ -676,6 +644,14 @@ local function LayoutBody()
   body.grid:ClearAllPoints()
   body.grid:SetPoint("TOPLEFT", 0, -y)
   body.grid:SetPoint("RIGHT", 0, 0)
+  -- (two columns across the body: wider while docked in a wider column)
+  local colW = ((card:GetWidth() or W) - 2 * (Kit.PANEL.pad + Skin.EDGE) - 10) / 2
+  for i, c in ipairs(body.cells) do
+    local col, line = (i - 1) % 2, math.floor((i - 1) / 2)
+    c:SetWidth(colW)
+    c:ClearAllPoints()
+    c:SetPoint("TOPLEFT", col * (colW + 10), -line * 14)
+  end
   y = y + 3 * 14 + 6
   body.tabs:ClearAllPoints()
   body.tabs:SetPoint("TOPLEFT", 0, -y)
@@ -685,48 +661,45 @@ local function LayoutBody()
 end
 
 local function Build()
-  local C = Kit.CARD
-  card = Kit.Card(F, { width = W, move = { x = DEFAULT_X, y = DEFAULT_Y, onMoved = PlaceHistory } })
-  card:SetLines(nil)
-  local left = C.pad + C.edge
-
-  card.dot = card:CreateTexture(nil, "ARTWORK")
-  card.dot:SetSize(7, 7)
-  card.dot:SetPoint("TOPLEFT", left + 1, -(C.pad + 5))
-  card.time = Kit.Text(card, "GameFontHighlight")
-  card.time:SetPoint("LEFT", card.dot, "RIGHT", 6, 0)
-  card.gph = Kit.Text(card, "GameFontHighlight")
-  card.gph:SetPoint("TOPRIGHT", -C.pad, -C.pad)
-  card.gph:SetJustifyH("RIGHT")
-  card.gph:SetWordWrap(false)
-  local gphTip = CreateFrame("Frame", nil, card)
-  gphTip:SetAllPoints(card.gph)
-  gphTip:EnableMouse(true)
-  Tip(gphTip, "Gold per hour", function()
-    return "The profit divided by the session's time (shown after " .. G.MIN_GPH .. " s): the items looted, coin "
-      .. "and quest gold, minus what you used and repairs."
-  end)
-
-  local y = -(C.pad + 21)
-  card.close = Kit.SmallButton(card, "x", 18)
-  card.close:SetPoint("TOPRIGHT", -C.pad, y)
-  F:Script(card.close, "OnClick", function()
-    UI.Hide()
-  end)
+  card = Kit.Panel(F, { width = W, icon = SIGN_COIN, title = "--:--", top = TOP_H,
+    folded = function()
+      return not F.char.expanded
+    end,
+    onFold = function(folded)
+      F.char.expanded = not folded or nil
+      UI.Refresh()
+    end,
+    close = function()
+      UI.Hide()
+    end,
+    move = { x = DEFAULT_X, y = DEFAULT_Y, onMoved = PlaceHistory, dock = { id = F.id, width = W,
+      onWidth = function()
+        UI.Refresh() -- (the breakdown's two columns follow the width)
+      end } },
+    onEnter = function(head)
+      Kit.SimpleTooltip(head, "Gold per hour", "The profit divided by the session's time (shown after "
+        .. G.MIN_GPH .. " s): the items looted, coin and quest gold, minus what you used and repairs.\n\n"
+        .. (F.char.expanded and "Click to fold it." or "Click for everything you looted and used.")
+        .. " Drag to move it.")
+    end,
+    onLeave = GameTooltip_Hide,
+  })
   Tip(card.close, "Hide", "The session goes on. /arl gph brings the widget back.")
-  card.expand = Kit.SmallButton(card, "+", 18)
-  card.expand:SetPoint("RIGHT", card.close, "LEFT", -2, 0)
-  F:Script(card.expand, "OnClick", function()
-    F.char.expanded = not F.char.expanded or nil
-    UI.Refresh()
+  -- gold per hour on the band's right end, in the accent
+  card.gph = card.status
+  card.gph:SetJustifyH("RIGHT")
+  card.options = card:AddSign(SIGN_OPTIONS, { "Settings", "Auto-start in dungeons, what counts, how items are "
+    .. "valued." }, function()
+    ARLE:Open(F.id)
   end)
-  Tip(card.expand, function()
-    return F.char.expanded and "Fold" or "Expand"
-  end, function()
-    return F.char.expanded and "Back to the small widget." or "Everything you looted and used, and the breakdown."
+  card.history = card:AddSign(SIGN_HISTORY, { "Past sessions", "The sessions you stopped, with what each brought "
+    .. "in." }, function()
+    UI.ToggleHistory()
   end)
-  card.reset = GlyphButton(card, "reset")
-  card.reset:SetPoint("RIGHT", card.expand, "LEFT", -6, 0)
+
+  local top = card.top
+  card.reset = GlyphButton(top, "reset")
+  card.reset:SetPoint("RIGHT", 0, 0)
   TwoClicks(card.reset, function()
     G.Reset()
   end)
@@ -736,13 +709,13 @@ local function Build()
     return IsArmed(card.reset) and "Clears this session's count and clock, without saving it."
       or "Clears this session's count and clock, without saving it. Click twice."
   end)
-  card.stop = GlyphButton(card, "stop")
+  card.stop = GlyphButton(top, "stop")
   card.stop:SetPoint("RIGHT", card.reset, "LEFT", -2, 0)
   F:Script(card.stop, "OnClick", function()
     G.Stop()
   end)
-  Tip(card.stop, "Stop", "Ends the session and saves it with your past sessions (the pocket watch, expanded).")
-  card.play = GlyphButton(card, "play")
+  Tip(card.stop, "Stop", "Ends the session and saves it with your past sessions (the clock sign).")
+  card.play = GlyphButton(top, "play")
   card.play:SetPoint("RIGHT", card.stop, "LEFT", -2, 0)
   F:Script(card.play, "OnClick", function()
     G.Toggle()
@@ -752,15 +725,14 @@ local function Build()
   end, function()
     return select(2, PlayTip())
   end)
-  card.profit = Kit.Text(card, "GameFontHighlightSmall")
-  card.profit:SetPoint("TOPLEFT", left, y - 2)
-  card.profit:SetPoint("TOPRIGHT", card.play, "TOPLEFT", -4, -2)
+  card.profit = Kit.Text(top, "GameFontHighlightSmall")
+  card.profit:SetPoint("LEFT", 0, 0)
+  card.profit:SetPoint("RIGHT", card.play, "LEFT", -4, 0)
   card.profit:SetWordWrap(false)
-  for _, b in ipairs({ card.play, card.stop, card.reset, card.expand, card.close }) do
+  for _, b in ipairs({ card.play, card.stop, card.reset, card.options, card.history }) do
     faders[#faders + 1] = b
   end
   BuildBody()
-  card.extra = TOP_H
   card:SetScale(Scale())
   card.place()
   SetDrag()
@@ -769,10 +741,10 @@ end
 local function PaintButtons(s)
   local state = StateOf(s)
   SetGlyph(card.play, state == "running" and "pause" or "play")
-  card.play.glyph:SetVertexColor(0.9, 0.9, 0.9)
+  card.play.glyph:SetVertexColor(0.79, 0.8, 0.83)
   card.stop:SetEnabled(s ~= nil)
   card.reset:SetEnabled(s ~= nil)
-  card.stop.glyph:SetVertexColor(0.9, 0.9, 0.9)
+  card.stop.glyph:SetVertexColor(0.79, 0.8, 0.83)
   PaintArmed(card.reset)
 end
 
@@ -784,19 +756,13 @@ local function Tick()
   local s = G.Session()
   local state = StateOf(s)
   local tone = TONE[state]
-  card.dot:SetColorTexture(tone[1], tone[2], tone[3], 1)
   if state == "running" then
-    card:SetAccent()
+    card:SetIconColor()
   else
-    card:SetAccent(tone[1], tone[2], tone[3])
+    card:SetIconColor(tone[1], tone[2], tone[3])
   end
   local t = G.Totals(s)
-  card.time:SetText(s and Lib.FormatTime(t.elapsed) or "--:--")
-  if state == "running" then
-    card.time:SetTextColor(1, 1, 1)
-  else
-    Color(card.time, tone)
-  end
+  card:SetTitle(s and Lib.FormatTime(t.elapsed) or "--:--")
   local ar, ag, ab = Skin:Accent()
   card.gph:SetTextColor(ar, ag, ab)
   if t and t.gph then
@@ -846,15 +812,12 @@ function UI.Refresh()
   end
   local s = G.Session()
   PaintButtons(s)
-  card.expand:SetText(F.char.expanded and "-" or "+")
   local expanded = F.char.expanded
   card.body:SetShown(expanded and true or false)
-  local extra = TOP_H
+  local bodyH = 0
   if expanded then
     local v = Shown()
-    local bodyH = LayoutBody()
-    card.body:SetHeight(bodyH)
-    extra = TOP_H + bodyH
+    bodyH = LayoutBody()
     if viewing then
       card.body.viewText:SetText((viewing.zone or "Session") .. " |cff999999" .. When(viewing.started) .. "|r")
     end
@@ -893,8 +856,7 @@ function UI.Refresh()
       card.empty:SetText("Nothing looted yet.")
     end
   end
-  card.extra = extra
-  card:Fit()
+  card:SetBodyHeight(bodyH)
   Tick()
   PlaceHistory()
   PaintHistory()
@@ -965,6 +927,7 @@ function UI.Hide()
   F.char.shown = nil
   if card then
     card:Hide()
+    card.history:SetLit(false)
   end
   if hist then
     hist:Hide()

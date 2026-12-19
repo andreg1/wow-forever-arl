@@ -44,7 +44,13 @@ local S = H.Script
 local FULL_W, FULL_LIST_W = 660, 260
 local COMPACT_W, SIDE_W = 300, 360
 local HOME_W = 30
-local HEADER_H, BANNER_H, TABS_H, TOOL_H = 24, 54, 24, 26
+local BANNER_H, TABS_H, TOOL_H = 54, 24, 26
+-- The title band: Leveling BiS's side panel band in the ARL theme (Kit.Panel's
+-- 30 px), 24 px in Blizzard's; HEADER_H is where the content starts under
+-- it, FOLDED_H the window folded to the band.
+local BAND = Skin:IsOwn() and Kit.PANEL.band or Kit.PANEL.bandBlizzard
+local HEADER_H = BAND + Skin.EDGE
+local FOLDED_H = Skin:IsOwn() and BAND + 2 * Skin.EDGE or HEADER_H + 4
 local MIN_H = 180
 local FADED = 0.3
 
@@ -205,7 +211,7 @@ local function PaintBanner()
   b.name:SetText(H.shown or "No dungeon")
   local sub = {}
   if not H.shown then
-    sub[1] = "Enter a dungeon, or pick one with the v button"
+    sub[1] = "Enter a dungeon, or pick one on the Home page"
   else
     if d and d.level then
       sub[#sub + 1] = "Level " .. tostring(d.level)
@@ -225,10 +231,13 @@ local function PaintHeader()
   local d = DungeonInfo()
   local compact = Compact()
   frame.dicon:SetShown(compact)
+  frame.sign:SetShown(not compact)
+  frame.sign:SetVertexColor(Skin:Accent())
   if H.objective and not H.home then
     local label, icon = tabs.quests.ObjectiveLabel(H.objective)
     H.SetIcon(frame.dicon, icon or H.ICON.available, true)
     frame.dicon:Show()
+    frame.sign:Hide()
     frame.title:SetText(label)
   elseif compact then
     H.SetIcon(frame.dicon, d and type(d.icon) == "string" and d.icon or H.ICON.dungeon,
@@ -240,8 +249,7 @@ local function PaintHeader()
     local folded = mod.db.listCollapsed
     frame.title:SetText(folded and H.shown and ("Dungeon Helper - " .. H.shown) or "Dungeon Helper")
   end
-  frame.collapse:SetText(mod.db.listCollapsed and "+" or "-")
-  frame.layout:SetText(compact and ">" or "<")
+  frame.caret:SetTexCoord(0, 1, mod.db.listCollapsed and 0 or 1, mod.db.listCollapsed and 1 or 0)
 end
 
 local function PaintTabs(current)
@@ -362,6 +370,10 @@ end
 -- The details beside the compact list: right of it, or left when there's no
 -- room on the right.
 local function PlaceSide()
+  -- docked: beside the column, away from the screen's edge (ARLE.UI.Dock)
+  if ARLE.UI.Dock and ARLE.UI.Dock:PlaceExtra("DungeonHelper", side) then
+    return
+  end
   side:ClearAllPoints()
   local right = (frame:GetRight() or 0) * frame:GetEffectiveScale()
   local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale()
@@ -725,7 +737,7 @@ local function DoRender()
       t.detail:Hide()
     end
     local maxH = math.min(math.max(tonumber(db.maxHeight) or 460, MIN_H), 900)
-    frame:SetHeight(folded and (HEADER_H + 4) or math.max(math.min(frame.top + 8 + ly, maxH), MIN_H))
+    frame:SetHeight(folded and FOLDED_H or math.max(math.min(frame.top + 8 + ly, maxH), MIN_H))
     side:Hide()
     return
   end
@@ -745,7 +757,7 @@ local function DoRender()
 
   local maxH = math.min(math.max(tonumber(db.maxHeight) or 460, MIN_H), 900)
   if folded then
-    frame:SetHeight(HEADER_H + 4)
+    frame:SetHeight(FOLDED_H)
   elseif Compact() then
     frame:SetHeight(math.max(math.min(frame.top + 8 + ly, maxH), MIN_H))
   else
@@ -853,73 +865,124 @@ end
 
 local Close
 
--- A small icon button for the header (the cog).
-local function IconButton(parent, path, size)
-  local b = CreateFrame("Button", nil, parent)
-  b:SetSize(size, size)
-  b.tex = b:CreateTexture(nil, "ARTWORK")
-  b.tex:SetAllPoints()
-  b.tex:SetTexture(path)
-  b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  local hl = b:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetAllPoints()
-  hl:SetColorTexture(1, 1, 1, 0.2)
-  return b
-end
-
 local function CreateWindow()
   frame = Skin:CreateTooltipWindow("ARLEDungeonHelperFrame", UIParent)
   frame:SetSize(COMPACT_W, MIN_H)
   frame:SetFrameStrata("MEDIUM")
   mod.db.pos = nil
-  placeFrame = Kit.Movable(frame, mod, { x = 360, y = 80, onMoved = function()
+  placeFrame = Kit.Movable(frame, mod, { x = 360, y = 80,
+    dock = { id = "DungeonHelper", fixed = true, width = function()
+      return frame:GetWidth()
+    end },
+    onMoved = function()
     if side and side:IsShown() then
       PlaceSide()
     end
   end })
 
-  -- Header: [-][icon] name ... clock [cog][<>][v][x]
-  frame.collapse = H.SmallButton(frame, "-", 18)
-  frame.collapse:SetPoint("TOPLEFT", 4, -4)
-  S(frame.collapse, "OnClick", function()
+  -- Header (0.34.0): Leveling BiS's side panel band. [icon] name ... clock
+  -- [cog][layout][x]; a click on the band folds the window to it (no +/-
+  -- button, the user's call 2026-12-19), a drag moves it.
+  local E = Skin.EDGE
+  if Skin:IsOwn() then
+    local band = frame:CreateTexture(nil, "BORDER")
+    band:SetPoint("TOPLEFT", E, -E)
+    band:SetPoint("TOPRIGHT", -E, -E)
+    band:SetHeight(BAND)
+    band:SetColorTexture(0, 0, 0, 0.35)
+    local rule = Kit.Rule(frame, 0.08)
+    rule:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
+    rule:SetPoint("TOPRIGHT", band, "BOTTOMRIGHT")
+  end
+  local head = CreateFrame("Button", nil, frame)
+  head:SetPoint("TOPLEFT", E, -E)
+  head:SetPoint("TOPRIGHT", -E, -E)
+  head:SetHeight(BAND)
+  head:RegisterForClicks("LeftButtonUp")
+  head:RegisterForDrag("LeftButton")
+  frame.head = head
+  S(head, "OnClick", function()
     mod.db.listCollapsed = not mod.db.listCollapsed or nil
     H.Render()
   end)
-  H.Tip(frame.collapse, "Fold", "Folds the window to this line (the clock stays).")
-  frame.close = H.SmallButton(frame, "x", 18)
-  frame.close:SetPoint("TOPRIGHT", -4, -4)
-  S(frame.close, "OnClick", function()
-    Close("player")
+  S(head, "OnDragStart", function()
+    local fn = frame:GetScript("OnDragStart")
+    if fn then
+      fn(frame)
+    end
   end)
+  S(head, "OnDragStop", function()
+    local fn = frame:GetScript("OnDragStop")
+    if fn then
+      fn(frame)
+    end
+  end)
+  S(head, "OnEnter", function()
+    frame.caret:SetAlpha(1)
+    frame.caret:SetVertexColor(Skin:Accent())
+  end)
+  S(head, "OnLeave", function()
+    frame.caret:SetAlpha(0)
+  end)
+  if Skin:IsOwn() then
+    frame.close = Skin:CloseButton(frame, function()
+      Close("player")
+    end)
+  else
+    frame.close = H.SmallButton(frame, "x", 18)
+    frame.close:SetPoint("TOPRIGHT", -(E + 3), -(E + (BAND - Kit.CARD.button) / 2))
+    S(frame.close, "OnClick", function()
+      Close("player")
+    end)
+  end
+  frame.close:SetFrameLevel(head:GetFrameLevel() + 2)
   H.Tip(frame.close, "Close", function()
     return mod.db.stayClosed and InInstance() and "It stays closed until you leave this dungeon (/arl dh opens it)."
       or "/arl dh opens it again."
   end)
-  frame.layout = H.SmallButton(frame, ">", 18)
-  frame.layout:SetPoint("RIGHT", frame.close, "LEFT", -2, 0)
+  frame.layout = Skin:BareSign(frame, "SignLayout")
+  frame.layout:SetFrameLevel(head:GetFrameLevel() + 2)
+  frame.layout:SetPoint("RIGHT", frame.close, "LEFT", -4, 0)
   S(frame.layout, "OnClick", function()
     ARLE:SetOption(mod.id, "layout", Compact() and "full" or "compact")
   end)
-  H.Tip(frame.layout, function()
-    return Compact() and "Full size" or "Compact"
-  end, function()
-    return Compact() and "List and details side by side, with the dungeon's banner."
-      or "One narrow list; details open beside it when you pick something."
-  end)
-  frame.cog = IconButton(frame, H.ICON.cog, 16)
-  frame.cog:SetPoint("RIGHT", frame.layout, "LEFT", -3, 0)
+  frame.layout.onEnter = function(self)
+    Kit.SimpleTooltip(self, Compact() and "Full size" or "Compact", Compact()
+      and "List and details side by side, with the dungeon's banner."
+      or "One narrow list; details open beside it when you pick something.")
+  end
+  frame.cog = Skin:BareSign(frame, "PanelSettings")
+  frame.cog:SetFrameLevel(head:GetFrameLevel() + 2)
+  frame.cog:SetPoint("RIGHT", frame.layout, "LEFT", -2, 0)
   S(frame.cog, "OnClick", function()
     ARLE:Open(mod.id)
   end)
-  H.Tip(frame.cog, "Settings", "When it opens and hides (dungeons, groups, combat, boss kills), its size, and "
-    .. "each tab's options.")
-  frame.clock = Kit.Text(frame, "GameFontHighlightSmall")
-  frame.clock:SetPoint("RIGHT", frame.cog, "LEFT", -6, 0)
+  frame.cog.onEnter = function(self)
+    Kit.SimpleTooltip(self, "Settings", "When it opens and hides (dungeons, groups, combat, boss kills), its size, "
+      .. "and each tab's options.")
+  end
+  -- Leveling BiS's chevron while the mouse is on the band: which way it folds.
+  frame.caret = head:CreateTexture(nil, "OVERLAY")
+  frame.caret:SetSize(10, 10)
+  frame.caret:SetTexture(Skin.MEDIA .. "Caret")
+  frame.caret:SetPoint("RIGHT", frame.cog, "LEFT", -4, 0)
+  frame.caret:SetAlpha(0)
+  frame.clock = Kit.Text(head, "GameFontHighlightSmall")
+  frame.clock:SetPoint("RIGHT", frame.caret, "LEFT", -4, 0)
   frame.clock:SetJustifyH("RIGHT")
-  frame.dicon = H.Pic(frame, 18)
-  frame.dicon:SetPoint("LEFT", frame.collapse, "RIGHT", 4, 0)
-  frame.title = Kit.Text(frame, "GameFontNormal")
-  frame.title:SetPoint("LEFT", frame.dicon, "RIGHT", 5, 0)
+  frame.dicon = H.Pic(head, 18)
+  frame.dicon:SetPoint("LEFT", Skin:IsOwn() and 10 or 6, 0)
+  frame.sign = head:CreateTexture(nil, "OVERLAY")
+  frame.sign:SetSize(18, 18)
+  frame.sign:SetPoint("LEFT", Skin:IsOwn() and 10 or 6, 0)
+  frame.sign:SetTexture(Skin.MEDIA .. "ZoneDungeon")
+  frame.title = head:CreateFontString(nil, "OVERLAY")
+  frame.title:SetFontObject(Skin:FontObject("GameFontNormal"))
+  frame.title:SetJustifyH("LEFT")
+  if Skin:IsOwn() then
+    frame.title:SetTextColor(Skin:TitleColor())
+  end
+  frame.title:SetPoint("LEFT", Skin:IsOwn() and 35 or 28, 0)
   frame.title:SetPoint("RIGHT", frame.clock, "LEFT", -4, 0)
   frame.title:SetWordWrap(false)
 
@@ -941,7 +1004,7 @@ local function CreateWindow()
   hb.icon = hb:CreateTexture(nil, "ARTWORK")
   hb.icon:SetSize(16, 16)
   hb.icon:SetPoint("CENTER")
-  hb.icon:SetTexture("Interface\Icons\INV_Misc_Map_01")
+  hb.icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
   hb.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   local hl = hb:CreateTexture(nil, "HIGHLIGHT")
   hl:SetAllPoints()
@@ -1000,14 +1063,33 @@ local function CreateWindow()
   side:SetSize(SIDE_W, 300)
   side:SetFrameStrata("MEDIUM")
   side:EnableMouse(true)
-  side.close = H.SmallButton(side, "x", 18)
-  side.close:SetPoint("TOPRIGHT", -4, -4)
-  S(side.close, "OnClick", function()
+  -- (its own title band, as the window's)
+  local function CloseSide()
     H.sideOpen = false
     H.Render()
-  end)
-  side.title = Kit.Text(side, "GameFontNormalSmall")
-  side.title:SetPoint("TOPLEFT", 8, -8)
+  end
+  if Skin:IsOwn() then
+    local band = side:CreateTexture(nil, "BORDER")
+    band:SetPoint("TOPLEFT", E, -E)
+    band:SetPoint("TOPRIGHT", -E, -E)
+    band:SetHeight(BAND)
+    band:SetColorTexture(0, 0, 0, 0.35)
+    local rule = Kit.Rule(side, 0.08)
+    rule:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
+    rule:SetPoint("TOPRIGHT", band, "BOTTOMRIGHT")
+    side.close = Skin:CloseButton(side, CloseSide)
+  else
+    side.close = H.SmallButton(side, "x", 18)
+    side.close:SetPoint("TOPRIGHT", -(E + 3), -(E + (BAND - Kit.CARD.button) / 2))
+    S(side.close, "OnClick", CloseSide)
+  end
+  side.title = side:CreateFontString(nil, "OVERLAY")
+  side.title:SetFontObject(Skin:FontObject(Skin:IsOwn() and "GameFontNormal" or "GameFontNormalSmall"))
+  side.title:SetJustifyH("LEFT")
+  if Skin:IsOwn() then
+    side.title:SetTextColor(Skin:TitleColor())
+  end
+  side.title:SetPoint("LEFT", side, "TOPLEFT", Skin:IsOwn() and 12 or 8, -(E + BAND / 2))
   side.title:SetPoint("RIGHT", side.close, "LEFT", -4, 0)
   side:Hide()
 

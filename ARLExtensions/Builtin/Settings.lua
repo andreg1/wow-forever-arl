@@ -61,6 +61,34 @@ local settings = {
       end,
     },
     {
+      key = "dock",
+      type = "boolean",
+      label = "Dock widgets together",
+      tooltip = "Layer Bridge, the GPH Tracker, the Dungeon Helper and the other ARL widgets dock into one column "
+        .. "that looks like one window: drop a widget's title near another's edge to dock it, drag a docked title "
+        .. "to take it out, Shift+drag to move the whole column. /arl dock gathers the open widgets, /arl undock "
+        .. "frees them all.",
+      default = true,
+      get = function()
+        return ARLE.db.dock ~= false
+      end,
+      set = function(value)
+        ARLE.db.dock = value and true or false
+        if ARLE.UI.Dock then
+          ARLE.UI.Dock:Refresh()
+        end
+      end,
+    },
+    {
+      type = "button",
+      label = "Put the docked column back at the top right",
+      run = function()
+        if ARLE.UI.Dock then
+          ARLE.UI.Dock:ResetPosition()
+        end
+      end,
+    },
+    {
       key = "loginMessage",
       type = "boolean",
       label = "Show a message in chat at login",

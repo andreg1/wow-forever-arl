@@ -41,7 +41,7 @@ local MAP_CLIMB = 10
 local NOT_FOUND_FOR, OFFLINE_FOR = 30, 1800 -- s: our whisper's "No player named" echo; offline kept
 local GATE_MAX, GATE_AGE = 256, 120
 local BOOK_DAYS, BOOK_MAX = 7, 300
-local JOIN_TIMEOUT, LOW_SLOTS, RELOCATE_AFTER = 10, 5, 30 -- s; channel numbers 1-5 are the player's own
+local JOIN_TIMEOUT = 10 -- s a channel join may take
 local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 local TOKEN_MIN, TOKEN_MAX = 100000, 999999
 local LOG_MAX, STEPS_MAX = 60, 80
@@ -59,8 +59,17 @@ local F = {
   options = {
     { type = "info", text = function(def) return def:GetStatus() end },
     { type = "header", label = "Swapping" },
-    { key = "auto", type = "boolean", label = "Accept and leave automatically", default = true, cmd = "auto",
-      desc = "Accept a host's invite by itself, and leave the group a few seconds after the move." },
+    { key = "auto", type = "boolean", label = "Accept invites automatically", default = true, cmd = "auto",
+      desc = "Accept the invite of a host you asked by itself." },
+    { key = "autoLeave", type = "boolean", label = "Leave the host's group automatically", default = true,
+      cmd = "leave",
+      desc = "Leave the host's group a few seconds after the move. Off: you stay and leave it yourself." },
+    { key = "swapWhileDead", type = "boolean", label = "Swap while dead", default = true, cmd = "dead",
+      desc = "Swap layers while you're dead or a ghost, as the game allows (run back on another layer)." },
+    { key = "safeMode", type = "boolean", label = "Safe mode: no LayerSwap hosts while dead", default = true,
+      cmd = "safe",
+      desc = "LayerSwap, Bulo and Forever Simple Layer hosts kick anyone who joins them dead and won't host "
+        .. "them again for a day. While you're dead, swaps ask the other networks only." },
     { key = "askAutoLayer", type = "boolean", label = "Ask AutoLayer hosts too", default = true, cmd = "askal",
       desc = "When no other host answers within a few seconds, put \"inv layer\" in your chat box for the "
         .. "AutoLayer channel: press Enter to send it (the game doesn't let addons say it for you)." },
@@ -71,7 +80,7 @@ local F = {
     { key = "sound", type = "boolean", label = "Sound when moved", default = false, cmd = "sound" },
     { key = "forceTriple", type = "boolean", label = "Triple-click Swap to try anyway while swaps are on cooldown",
       default = true, cmd = "force",
-      desc = "While the box says \"Swaps reset in ...\", three quick clicks on Swap (or on the small pill) ask "
+      desc = "While the box says \"Swaps reset in ...\", three quick clicks on Swap (also the folded bar's) ask "
         .. "anyway. The wait is ARL's guess of the game's hourly limit: if the move works, ARL learns the limit is "
         .. "shorter; if the game refuses, the wait starts over." },
     { type = "header", label = "Hosting" },
@@ -79,6 +88,9 @@ local F = {
       desc = "Invite players of every network who ask for another layer, and leave them be once they've moved. "
         .. "Only while you're solo or leading a group of your guests." },
     { key = "hostWhileFlying", type = "boolean", label = "Host while flying", default = true, cmd = "flying" },
+    { key = "hostWhileQueued", type = "boolean", label = "Host while queued", default = false, cmd = "queued",
+      desc = "Keep hosting while you're listed in the Group Finder or queued for a dungeon or battleground. "
+        .. "Off: hosting pauses then, so a guest joining your group can't cost you your place." },
     { key = "invitesPerHour", type = "range", label = "Invites per hour (0 = no limit)", min = 0, max = 100,
       step = 5, default = 0, cmd = "invites",
       desc = "Players report invite spam; nobody knows the threshold." },
@@ -347,7 +359,7 @@ end
 local function OurNotice(_, _, _, _, _, _, _, _, _, _, base)
   local ok, hide = pcall(function()
     base = Str(Plain(base))
-    return base ~= nil and LB.OwnedChannel(base) ~= nil
+    return base ~= nil and LB.QuietChannel(base)
   end)
   return ok and hide or false
 end
@@ -431,6 +443,18 @@ function LB.Prefill(text, chatType, target)
   return "prefilled"
 end
 
+-- Our channel swapped numbers with one of the player's: a line we put in the
+-- chat box for it follows.
+function LB.ChannelMoved(from, to)
+  local box = prefilled.box
+  if box and box:IsShown() and box.GetAttribute and box:GetAttribute("channelTarget") == from then
+    pcall(box.SetAttribute, box, "channelTarget", to)
+    if box.UpdateHeader then
+      pcall(box.UpdateHeader, box)
+    end
+  end
+end
+
 -- Takes our line back out of the chat box if the player didn't send it.
 function LB.ClearPrefill()
   local box, text = prefilled.box, prefilled.text
@@ -448,19 +472,101 @@ end
 
 -------------------------------------------------------------------------------
 -- Channels a network keeps (owner = network id), in char.channels[name]
+--
+-- Kept light on the player's chat (0.34.0, after what Layer Anarchy 0.2.6 /
+-- 0.2.7 found on Forever; our own code):
+--  * nothing is joined while it would leave the player fewer than FREE_KEPT
+--    of the game's channels (20);
+--  * a channel the game refuses (NOT_ALLOWED_IN_CHANNEL, a ban, a password)
+--    stays listed, greyed out, until logout and still counts toward the 20:
+--    it's remembered (and read back from the channel list after a /reload)
+--    and never joined again this session;
+--  * a join waits until a channel we just left is really gone (the server
+--    refuses a join sent before it has let go of the last one), and a refusal
+--    is tried once more after leaving the refused entry;
+--  * the game's channels and the player's always come first: ours are
+--    swapped behind them (LB.SortChannels), never left and joined again;
+--  * their join / leave lines stay out of chat, also the late ones.
 -------------------------------------------------------------------------------
 
-local joins, relocated = {}, {}
-local StartJoin
+local CHANNEL_CAP, FREE_KEPT = 20, 2
+local LEAVE_WAIT, LEAVE_POLL, RETRY_AFTER, QUIET_FOR = 6, 0.5, 3, 10 -- s
+local REFUSALS = { WRONG_PASSWORD = true, BANNED = true, NOT_ALLOWED_IN_CHANNEL = true, password = true }
+local JOINED = { YOU_CHANGED = true, YOU_JOINED = true }
 
-function LB.ChannelId(name)
+local joins, refused, leaving, quiet = {}, {}, {}, {}
+
+-- GetChannelList's id, name, disabled triples.
+local function ChannelList()
+  local list, i = { Lib.Call(GetChannelList) }, -2
+  return function()
+    i = i + 3
+    if i > #list then
+      return nil
+    end
+    return Plain(list[i]), Plain(list[i + 1]), Plain(list[i + 2])
+  end
+end
+
+local function Listed(name)
   local id = Plain((GetChannelName(name)))
   return type(id) == "number" and id > 0 and id or nil
+end
+
+local function ListedDisabled(name)
+  local low = name:lower()
+  for _, listed, disabled in ChannelList() do
+    if type(listed) == "string" and listed:lower() == low then
+      return disabled == true
+    end
+  end
+  return false
+end
+
+function LB.Refusal(why)
+  return REFUSALS[why] == true
+end
+
+-- Refused this session (it stays in the list, greyed out, until logout).
+function LB.ChannelRefused(name)
+  local low = name:lower()
+  if not refused[low] and Listed(name) and ListedDisabled(name) then
+    refused[low] = "NOT_ALLOWED_IN_CHANNEL"
+  end
+  return refused[low] ~= nil
+end
+
+function LB.ChannelId(name)
+  if refused[name:lower()] then
+    return nil
+  end
+  return Listed(name)
 end
 
 function LB.OwnedChannel(name)
   local owned = F.char and F.char.channels
   return type(owned) == "table" and owned[name] or nil
+end
+
+-- How many of the game's channels are in use, and how many it allows.
+function LB.ChannelRoom()
+  local info = C_ChatInfo
+  local used = info and type(info.GetNumActiveChannels) == "function" and tonumber((Lib.Call(info.GetNumActiveChannels)))
+  if not used then
+    used = 0
+    for id in ChannelList() do
+      if id then
+        used = used + 1
+      end
+    end
+  end
+  local cap = Constants and Constants.ChatFrameConstants and Constants.ChatFrameConstants.MaxChatChannels
+  return used, tonumber(cap) or CHANNEL_CAP
+end
+
+-- Its join / leave lines are ours to hide (also the ones that come late).
+function LB.QuietChannel(name)
+  return LB.OwnedChannel(name) ~= nil or (quiet[name:lower()] or 0) > GetTime()
 end
 
 -- Out of every chat window: a network's channel is for its addon messages.
@@ -485,43 +591,32 @@ local function HideChannel(name)
   end
 end
 
-local function FinishJoin(name, why)
-  local job = joins[name]
-  if not job then
-    return
+local function StillLeaving()
+  local now = GetTime()
+  for name, at in pairs(leaving) do
+    if not Listed(name) or now - at > LEAVE_WAIT then
+      leaving[name] = nil
+    end
   end
-  joins[name] = nil
-  job.timer.Cancel()
-  local id = not why and LB.ChannelId(name)
-  if not id then
-    why = why or "timeout"
-    F.char.channels[name] = nil
-    LB.Log("channel-failed", name, why)
-    return job.onDone(name, nil, why)
-  end
-  HideChannel(name)
-  -- In one of the player's own first slots: give it back and come back later
-  -- (the player's /1../5 shouldn't shift because of us).
-  if id <= LOW_SLOTS and not relocated[name] then
-    relocated[name] = true
-    pcall(LeaveChannelByName, name)
-    LB.After(RELOCATE_AFTER, StartJoin, job)
-    return
-  end
-  job.onDone(name, id)
+  return next(leaving) ~= nil
 end
 
-StartJoin = function(job)
+local function LeaveOne(name)
+  pcall(LeaveChannelByName, name)
+  leaving[name] = GetTime()
+  quiet[name:lower()] = GetTime() + QUIET_FOR
+end
+
+local FinishJoin
+
+local function SendJoin(job)
   local name = job.name
-  local id = LB.ChannelId(name)
-  if id then
-    return job.onDone(name, id)
-  end
-  if joins[name] then
+  if joins[name] ~= job then
     return
   end
-  joins[name] = job
-  F.char.channels[name] = job.owner
+  if StillLeaving() then
+    return LB.After(LEAVE_POLL, SendJoin, job)
+  end
   job.timer = LB.After(JOIN_TIMEOUT, FinishJoin, name)
   local join = rawget(_G, "JoinTemporaryChannel") or rawget(_G, "JoinChannelByName")
     or rawget(_G, "JoinPermanentChannel")
@@ -529,6 +624,66 @@ StartJoin = function(job)
   if not ok then
     FinishJoin(name, tostring(err))
   end
+end
+
+FinishJoin = function(name, why)
+  local job = joins[name]
+  if not job then
+    return
+  end
+  if job.timer then
+    job.timer.Cancel()
+    job.timer = nil
+  end
+  local id = not why and Listed(name)
+  if id and ListedDisabled(name) then
+    id, why = nil, "NOT_ALLOWED_IN_CHANNEL"
+  end
+  -- Often only "you left the last one too fast": once more, after letting go
+  -- of the refused entry.
+  if why == "NOT_ALLOWED_IN_CHANNEL" and not job.retried then
+    job.retried = true
+    LeaveOne(name)
+    LB.Log("channel-retry", name)
+    return LB.After(RETRY_AFTER, SendJoin, job)
+  end
+  joins[name] = nil
+  if REFUSALS[why] then
+    refused[name:lower()] = why
+  end
+  if not id then
+    why = why or "timeout"
+    F.char.channels[name] = nil
+    quiet[name:lower()] = GetTime() + QUIET_FOR
+    LB.Log("channel-failed", name, why, (LB.ChannelRoom()) .. " channels")
+    return job.onDone(name, nil, why)
+  end
+  HideChannel(name)
+  LB.SortChannels()
+  job.onDone(name, Listed(name) or id)
+end
+
+local function StartJoin(job)
+  local name = job.name
+  if LB.ChannelRefused(name) then
+    return job.onDone(name, nil, refused[name:lower()])
+  end
+  local id = LB.ChannelId(name)
+  if id then
+    return job.onDone(name, id)
+  end
+  if joins[name] then
+    return
+  end
+  local used, cap = LB.ChannelRoom()
+  if used >= cap - FREE_KEPT then
+    LB.Log("channel-skipped", name, used .. " of " .. cap .. " channels")
+    F:Debug("not joining %s: %d of the game's %d channels in use", name, used, cap)
+    return job.onDone(name, nil, "full")
+  end
+  joins[name] = job
+  F.char.channels[name] = job.owner
+  SendJoin(job)
 end
 
 -- onDone(name, id or nil, why)
@@ -542,22 +697,66 @@ function LB.LeaveChannels(owner, keep)
   for name, by in pairs(owned) do
     if (owner == nil or by == owner) and not (keep and keep[name]) then
       if LB.ChannelId(name) then
-        pcall(LeaveChannelByName, name)
+        LeaveOne(name)
       end
       owned[name] = nil
+      joins[name] = nil
     end
   end
 end
 
-function LB.ChannelNotice(_, kind, _, _, _, _, _, _, _, base)
-  kind, base = Plain(kind), Str(Plain(base))
-  if not (base and joins[base]) then
+-- The game's own channels (General, Trade, LocalDefense, LookingForGroup,
+-- Services ...) and the player's always come before ours (the user's rule,
+-- 2026-12-19): while one of ours has a lower number than one of theirs, the
+-- lowest of ours and the highest of theirs swap numbers. Run after each of
+-- our joins, when a channel of theirs joins (General after a dungeon), and a
+-- while after enable. Chat windows list channels by name, so they don't
+-- notice; a line we put in the chat box follows (LB.ChannelMoved).
+local SORT_MAX = 20 -- swaps per pass at most
+function LB.SortChannels()
+  local swap = C_ChatInfo and C_ChatInfo.SwapChatChannelsByChannelIndex
+  if type(swap) ~= "function" then
     return
   end
-  if kind == "YOU_CHANGED" or kind == "YOU_JOINED" then
-    FinishJoin(base)
-  elseif kind == "WRONG_PASSWORD" or kind == "BANNED" then
-    FinishJoin(base, kind)
+  for _ = 1, SORT_MAX do
+    local lowOurs, highTheirs
+    for id, name, disabled in ChannelList() do
+      -- (an entry the game refused can't be used anyway: left where it is)
+      if type(id) == "number" and type(name) == "string" and disabled ~= true and not refused[name:lower()] then
+        if LB.OwnedChannel(name) then
+          lowOurs = (not lowOurs or id < lowOurs) and id or lowOurs
+        else
+          highTheirs = (not highTheirs or id > highTheirs) and id or highTheirs
+        end
+      end
+    end
+    if not (lowOurs and highTheirs and lowOurs < highTheirs) then
+      return
+    end
+    if not pcall(swap, lowOurs, highTheirs) then
+      return
+    end
+    LB.Log("channel-number", lowOurs, highTheirs)
+    F:Debug("channel /%d (ours) swapped with /%d (the game's or yours)", lowOurs, highTheirs)
+    LB.ChannelMoved(lowOurs, highTheirs)
+  end
+end
+
+function LB.ChannelNotice(_, kind, _, _, _, _, _, _, index, base)
+  kind, index, base = Plain(kind), Plain(index), Str(Plain(base))
+  if not base then
+    return
+  end
+  if joins[base] then
+    if JOINED[kind] then
+      FinishJoin(base)
+    elseif REFUSALS[kind] then
+      FinishJoin(base, kind)
+    end
+    return
+  end
+  if JOINED[kind] and not LB.OwnedChannel(base) then
+    LB.After(0.2, LB.SortChannels)
   end
 end
 
@@ -572,6 +771,20 @@ function LB.PasswordRequest(_, name)
     end
   end)
   FinishJoin(name, "password")
+end
+
+-- Lines for the report: how full the channel list is, ours, refused.
+function LB.ChannelReport()
+  local used, cap = LB.ChannelRoom()
+  local ours, bad = {}, {}
+  for name, owner in pairs(F.char.channels or {}) do
+    ours[#ours + 1] = string.format("%s (%s, /%s)", name, tostring(owner), tostring(LB.ChannelId(name) or "-"))
+  end
+  for low, why in pairs(refused) do
+    bad[#bad + 1] = low .. " (" .. tostring(why) .. ")"
+  end
+  return string.format("channels: %d of %d in use; ours: %s; refused: %s", used, cap,
+    #ours > 0 and table.concat(ours, ", ") or "none", #bad > 0 and table.concat(bad, ", ") or "none")
 end
 
 -------------------------------------------------------------------------------
@@ -811,11 +1024,19 @@ function LB.CallNet(net, method, ...)
   end
 end
 
+-- Safe mode (default on): while you're dead, networks whose hosts kick dead
+-- joiners (LayerSwap's: they won't host you again for a day) aren't asked.
+function LB.SafeSkips(net)
+  return net.kicksDead == true and F.db.safeMode ~= false and UnitIsDeadOrGhost("player") and true or false
+end
+
+local ASKING = { Ask = true, More = true, Fallback = true }
+
 -- method on every network that's on; the last non-nil result.
 function LB.Each(method, ...)
   local result
   for _, net in ipairs(LB.nets) do
-    if LB.NetOn(net) then
+    if LB.NetOn(net) and not (ASKING[method] and LB.SafeSkips(net)) then
       result = LB.CallNet(net, method, ...) or result
     end
   end

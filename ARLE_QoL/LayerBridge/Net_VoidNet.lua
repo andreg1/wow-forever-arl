@@ -35,12 +35,12 @@ local IN_MAX, IN_WINDOW, QUEUE_MAX, BURST, REFILL = 20, 60, 60, 8, 1.1
 local Q_TTL, RELAY_TTL, A_TTL, H_TTL = 15, 6, 6, 10
 local NAME_MAX, PAIR_MAX, TEXT_MAX, VOTES_NEEDED = 48, 20, 255, 2
 local NONCE_MIN, NONCE_MAX = 100000, 999999
-local REFUSALS = { WRONG_PASSWORD = true, BANNED = true, password = true }
 local HR_REPLY = { off = "off", zone = "layer" }
 
 local NET = {
   id = "voidnet", name = "VoidNet", key = "voidnet", prefixes = { VL, VN },
-  addons = { "VoidLayer", "VoidSweep", "VoidQuest", "VoidGather", "VoidBounty", "VoidDungeon" },
+  addons = { "VoidLayer", "VoidSweep", "VoidQuest", "VoidGather", "VoidBounty", "VoidDungeon", "VoidMap",
+    "VoidHonor" },
   desc = "Joins VoidNet's hourly private channel (out of your chat windows) and asks its members out of sight; "
     .. "with Host on, answers their asks.",
 }
@@ -380,16 +380,20 @@ end
 -- Joining the hour's channel
 -------------------------------------------------------------------------------
 
+-- A refused join stays in the channel list until logout, so a new hour
+-- starts on the slot the last hour ended on (0.34.0, as Layer Anarchy 0.2.6
+-- found: the main slot was refused every hour, filling the channel list).
 local function SlotFor(hour)
   local slot = db.slots[Side()]
-  return type(slot) == "table" and slot.hour == hour and tonumber(slot.slot) or 0
+  local at = type(slot) == "table" and tonumber(slot.hour)
+  return at and (at == hour or at == hour - 1) and tonumber(slot.slot) or 0
 end
 
 local function OnJoined(name, id, why)
   if not chan or chan.name ~= name then
     return
   end
-  if not id and REFUSALS[why] then
+  if not id and LB.Refusal(why) then
     return Refused(name, why)
   end
   if id then
@@ -408,6 +412,7 @@ Join = function()
   waiting = false
   local hour = HourNow()
   local slot = SlotFor(hour)
+  db.slots[Side()] = { hour = hour, slot = slot }
   local name, pw = Derive(slot, hour, Side())
   if chan and chan.name == name and Now() - chan.at < JOIN_DEBOUNCE then
     return

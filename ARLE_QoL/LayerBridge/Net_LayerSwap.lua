@@ -10,6 +10,22 @@
 -- A layer id is "<number>-<number>": ours is a random token per epoch, or the
 -- id of the host who moved us (adopted), so its "not" lists mean something.
 -- Hosting: answers hidden asks and typed "inv layer" whispers through Host.
+--
+-- 0.34.0, after Layer Anarchy 0.2.6 / 0.2.7 (GPL-3: its findings, none of
+-- its code):
+--  * Bulo Layer Forever and Forever Simple Layer speak this same language;
+--    under LayerSwap's prefix, or Bulo's own "LFSw" when LayerSwap blocks
+--    theirs. An ask is answered under the prefix it came in.
+--  * Outside a group the game places a player by the account's Preferred Play
+--    language and region (Options > Social), and a player whose setting
+--    differs from the host's is moved back after leaving. Asks carry ours as
+--    " p<language>.<region>", hosts answer "pref <pair>" next to their
+--    invite, and the hosts known to match are asked first.
+--  * A host that can't take us says why: "o" (hosting is off), "s" (asked
+--    lately), "p" (paused: busy, flying, in a group); older ARL said "-".
+--  * LayerSwap hosts kick a player who joins them dead and won't host them
+--    again for a day: kicksDead (Swap.lua's safe mode skips this network
+--    while you're dead).
 local _, ns = ...
 local LB = ns.LayerBridge
 if not LB then
@@ -21,9 +37,12 @@ local Lib = ARLE.Lib
 local Plain, Str = Lib.Plain, Lib.Str
 
 local PREFIX = "LayerSwap"
+local BULO_PREFIX = "LFSw" -- Bulo Layer Forever's own (and Forever Simple Layer's fallback)
 local RULES_MARK = "r3"
 local BURST, BURST_GAP, ASK_MAX = 8, 1, 49 -- a /who lists 50 players at most
 local HEARD_GAP = 10
+local PREF_PAIR, PREF_KEEP, PREF_MAX = 5, 7 * 86400, 9999 -- s a host's pair and invite belong together; days kept
+local NOT_NOW = { off = "o", recent = "s" } -- why a host can't take an ask: its answer flag (else "p")
 local WHO_WAIT, WHO_GAP, MORE_GAP, WHO_MAX = 15, 60, 15, 50 -- s; the server refuses searches that come too often
 local ANYWAY_WAIT, ANYWAY_LATE = 3, 10
 local AVOID_FOR, ASKED_FOR = 20, 6 * 3600 -- hosts on our layer; strangers who never answered
@@ -39,9 +58,10 @@ end
 local ASK_WORDS = { inv = true, invite = true, layer = true, layers = true }
 
 local NET = {
-  id = "layerswap", name = "LayerSwap", key = "layerswap", prefixes = { PREFIX }, addons = { "LayerSwap" },
-  desc = "Asks LayerSwap hosts in your zone out of sight (a player search, then hidden whispers), and with Host "
-    .. "on answers LayerSwap users' asks.",
+  id = "layerswap", name = "LayerSwap", key = "layerswap", prefixes = { PREFIX, BULO_PREFIX },
+  addons = { "LayerSwap", "BuloLayerForever", "ForeverLayers" }, kicksDead = true,
+  desc = "Asks LayerSwap, Bulo Layer Forever and Forever Simple Layer hosts in your zone out of sight (a player "
+    .. "search, then hidden whispers), and with Host on answers their users' asks.",
 }
 
 -------------------------------------------------------------------------------
@@ -232,13 +252,15 @@ end
 
 -- want: the one layer to be invited to (a History click); otherwise ours and
 -- the visited ones are named "not <id>", as many as fit.
-local function AskLine(zone, want, avoids)
+local function AskLine(zone, want, avoids, pref)
   local parts = { "<LS", tostring(zone) }
   local pos = Position(zone)
+  local tail = pref and ("p" .. pref) or nil
   if want then
     parts[#parts + 1] = "want " .. want
   else
     local len = 10 + #table.concat(parts, " ") + #RULES_MARK + 1 + (pos and #pos + 1 or 0) + 1
+      + (tail and #tail + 1 or 0)
     for _, id in ipairs(avoids) do
       local add = " not " .. id
       if len + #add > LINE_MAX then
@@ -249,6 +271,9 @@ local function AskLine(zone, want, avoids)
     end
   end
   parts[#parts + 1] = RULES_MARK
+  if tail then
+    parts[#parts + 1] = tail
+  end
   if pos then
     parts[#parts + 1] = pos
   end
@@ -267,11 +292,38 @@ local function ParseTag(text)
     tag.nots[#tag.nots + 1] = id
   end
   tag.rules = tonumber((" " .. body .. " "):match("%sr(%d+)%s"))
+  tag.pref = (" " .. body .. " "):match("%sp(%d+%.%d+)%s")
   return tag
 end
 
-local function Whisper(text, target)
-  return LB.SendAddon(PREFIX, text, "WHISPER", target)
+local function Whisper(text, target, prefix)
+  return LB.SendAddon(prefix or PREFIX, text, "WHISPER", target)
+end
+
+-- Our Preferred Play language and region as "<language>.<region>", or nil
+-- until the client has them (asked for once).
+local prefAsked
+local function Whole(v)
+  return type(v) == "number" and v >= 0 and v <= PREF_MAX and v % 1 == 0
+end
+local function OwnPref()
+  local api = rawget(_G, "C_AccountServices")
+  if type(api) ~= "table" or type(api.GetPreferredPlaySettings) ~= "function" then
+    return nil
+  end
+  local loaded, lang, loc = Lib.Call(api.GetPreferredPlaySettings)
+  loaded, lang, loc = Plain(loaded), Plain(lang), Plain(loc)
+  if loaded == true and Whole(lang) and Whole(loc) then
+    return string.format("%d.%d", lang, loc)
+  end
+  if not prefAsked and type(api.RequestPreferredPlaySettings) == "function" then
+    prefAsked = true
+    Lib.Call(api.RequestPreferredPlaySettings)
+  end
+end
+
+local function SamePref(e, mine, now)
+  return mine ~= nil and e.pref == mine and now - (tonumber(e.prefAt) or 0) <= PREF_KEEP
 end
 
 local function Avoided(key)
@@ -357,8 +409,16 @@ local function KnownHosts(zone)
   local list = book:List(function(e, key)
     return e.host and (e.zone == nil or e.zone == zone) and not LB.Offline(key) and not Avoided(key)
   end)
+  local mine, now, later = OwnPref(), time(), {}
   for _, e in ipairs(list) do
-    out[#out + 1] = e.name
+    if SamePref(e, mine, now) then
+      out[#out + 1] = e.name
+    else
+      later[#later + 1] = e.name
+    end
+  end
+  for _, name in ipairs(later) do
+    out[#out + 1] = name
   end
   return out
 end
@@ -376,6 +436,8 @@ local function AddPlayers(st, players)
     local mate = guild and p.guild and (p.guild == guild or p.guild:sub(1, #guild + 1) == guild .. "-")
     if Avoided(p.key) or LB.Offline(p.key) then
       skipped = skipped + 1
+    elseif e and e.host and SamePref(e, st.pref, now) then
+      table.insert(hosts, 1, p.name)
     elseif e and e.host then
       hosts[#hosts + 1] = p.name
     elseif e then
@@ -415,8 +477,8 @@ function NET.Ask(_, ask)
     end
   end
   local st = { ask = ask, zone = zone, id = OurId(), queue = {}, seen = {}, i = 1, replies = {}, sent = 0,
-    refused = 0, want = ask.want }
-  st.line = AskLine(zone, ask.want, avoids)
+    refused = 0, want = ask.want, pref = OwnPref() }
+  st.line = AskLine(zone, ask.want, avoids, st.pref)
   cur = st
   LB.Step("LayerSwap ask: %s", st.line)
   -- The host of a History layer first, then the hosts we know here.
@@ -498,7 +560,7 @@ Anyway = function(st)
   if other > 0 and st.doneAt and GetTime() - st.doneAt < ANYWAY_LATE then
     return
   end
-  local line = "inv layer <LS " .. st.zone .. " " .. RULES_MARK .. ">"
+  local line = "inv layer <LS " .. st.zone .. " " .. RULES_MARK .. (st.pref and (" p" .. st.pref) or "") .. ">"
   for _, r in pairs(st.replies) do
     if r.host and not r.layer and not r.anyway and r.zone == st.zone then
       r.anyway = true
@@ -572,12 +634,12 @@ end
 -- Hosting
 -------------------------------------------------------------------------------
 
-local function Heard(asker, key, flag, force)
+local function Heard(asker, key, flag, force, prefix)
   if not LB.Gate("layerswap heard", key, force and 0 or HEARD_GAP) then
     return
   end
   Whisper("heard " .. (Lib.StripRealm(asker) or asker) .. "|" .. OurId() .. "|" .. (LB.Zone() or "-") .. "|" .. flag,
-    asker)
+    asker, prefix)
 end
 
 local function SkipsUs(tag)
@@ -593,25 +655,66 @@ local function SkipsUs(tag)
   return false
 end
 
-local function HostAsk(text, sender, key)
+local function HostAsk(text, sender, key, prefix)
   local tag = ParseTag(text)
   if not (tag and tag.zone) then
     return
   end
   book:Remember(sender, { zone = tag.zone })
-  if not LB.Host.Can(sender, tag.zone) then
-    return Heard(sender, key, "-")
+  local ok, why = LB.Host.Can(sender, tag.zone)
+  if not ok then
+    return Heard(sender, key, NOT_NOW[why] or "p", false, prefix)
   end
   if SkipsUs(tag) then
     if tag.nots[1] == OurId() then
-      Whisper("same", sender)
+      Whisper("same", sender, prefix)
     end
-    return Heard(sender, key, "s")
+    return Heard(sender, key, "s", false, prefix)
   end
-  Heard(sender, key, "h", true)
+  Heard(sender, key, "h", true, prefix)
   if not LB.Host.Invite(sender, NET.id) then
-    Heard(sender, key, "-", true)
+    return Heard(sender, key, "p", true, prefix)
   end
+  local mine = tag.pref and OwnPref()
+  if mine then
+    Whisper("pref " .. mine, sender, prefix)
+  end
+end
+
+-- A host's "pref <pair>" counts only next to its invite (within PREF_PAIR s,
+-- either order), while our ask to it is out: then the book keeps its pair.
+local prefHeard, prefInvited = {}, {}
+
+local function CreditPref(key, name, pair)
+  local st = cur
+  if not (Live(st) and st.pref and st.ask.asked[key]) then
+    return
+  end
+  book:Remember(name, { host = true, zone = st.zone, pref = pair, prefAt = time() })
+  LB.Step("LayerSwap: %s plays as %s (ours %s)", name, pair, st.pref)
+end
+
+local function OnPref(sender, key, pair)
+  local at = prefInvited[key]
+  prefInvited[key] = nil
+  if at and GetTime() - at <= PREF_PAIR then
+    return CreditPref(key, sender, pair)
+  end
+  prefHeard[key] = { name = sender, pair = pair, at = GetTime() }
+end
+
+local function OnPartyInvite(_, name)
+  local key = LB.Key(Str(Plain(name)))
+  -- (Swap.lua's handler runs first and may have accepted already: any phase)
+  if not (key and Live(cur)) then
+    return
+  end
+  local h = prefHeard[key]
+  prefHeard[key] = nil
+  if h and GetTime() - h.at <= PREF_PAIR then
+    return CreditPref(key, h.name, h.pair)
+  end
+  prefInvited[key] = GetTime()
 end
 
 -- A plain whisper like "inv layer pls" (no LayerSwap tag).
@@ -656,20 +759,24 @@ local function OnWhisper(_, text, sender)
   end
 end
 
-function NET.OnAddon(_, _, text, chatType, sender, key)
+function NET.OnAddon(_, prefix, text, chatType, sender, key)
   if type(text) ~= "string" or #text > 255 then
     return
   end
   local whispered = chatType == "WHISPER"
   if whispered and text:find("^[Ii][Nn][Vv] [Ll][Aa][Yy][Ee][Rr]") then
-    return HostAsk(text, sender, key)
+    return HostAsk(text, sender, key, prefix)
   end
   local asker, layer, zone, flag = text:match("^heard (.-)|([^|]*)|([^|]*)|([^|]*)$")
   if asker then
     return OnHeard(sender, key, asker, layer, zone, flag)
   end
   if whispered and text == "same" then
-    OnSame(sender, key)
+    return OnSame(sender, key)
+  end
+  local pair = whispered and text:match("^pref (%d+%.%d+)$")
+  if pair then
+    OnPref(sender, key, pair)
   end
 end
 
@@ -689,6 +796,10 @@ function NET.Init()
   LB.On("WHO_LIST_UPDATE", OnWhoList)
   LB.On("CHAT_MSG_WHISPER", OnWhisper)
   LB.On("GROUP_LEFT", Resume)
+  LB.On("PARTY_INVITE_REQUEST", OnPartyInvite)
+  wipe(prefHeard)
+  wipe(prefInvited)
+  OwnPref()
   -- LayerSwap's own book, when installed: the users it has met.
   local ls = rawget(_G, "LayerSwapDB")
   if type(ls) == "table" and type(ls.book) == "table" then

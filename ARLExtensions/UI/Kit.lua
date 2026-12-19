@@ -439,15 +439,26 @@ end
 --   spec.secure      the frame holds a secure button (it's protected): no
 --                    drag in combat, and moves wait for combat to end
 --   spec.onMoved     fn() after a drag (e.g. to move a sibling box along)
+--   spec.dock        { id, width, fixed, onWidth } for ARLE.UI.Dock (default:
+--                    the feature's id, its width now), false to stay out of it.
+--                    While docked, the column places it, and a drag takes it
+--                    out (Shift+drag moves the column); dropped near the
+--                    column (or another loose widget) it joins.
 function Kit.Movable(f, def, spec)
   spec = spec or {}
   local key = spec.key or "position"
   local Secure = ARLE.Secure
+  local Dock = ARLE.UI.Dock
+  local dockId
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:EnableMouse(true)
   f:RegisterForDrag("LeftButton")
   local function Go()
+    if dockId and Dock:IsDocked(dockId) then
+      Dock:Changed()
+      return
+    end
     f:ClearAllPoints()
     local pos = def.char and def.char[key]
     local s = f:GetScale() -- offsets are in the frame's own (scaled) units
@@ -460,29 +471,48 @@ function Kit.Movable(f, def, spec)
       Go()
     end
   end
-  local moving
+  local moving, column
   local stopKey = {}
+  -- Its current place becomes its own (leaving the dock, or after a drag).
+  local function Save()
+    local x, y = f:GetCenter()
+    local cx, cy = UIParent:GetCenter()
+    local s = f:GetScale()
+    if x and cx then
+      def.char[key] = { x * s - cx, y * s - cy }
+    end
+  end
   def:Script(f, "OnDragStart", function(self)
     if spec.secure and Secure:InCombat() then
+      return
+    end
+    if dockId and Dock:DragStart(dockId) then
+      column = true
       return
     end
     moving = true
     self:StartMoving()
   end)
   def:Script(f, "OnDragStop", function(self)
+    if column then
+      column = nil
+      Dock:DragStop()
+      if spec.onMoved then
+        spec.onMoved()
+      end
+      return
+    end
     if not moving then
       return
     end
     moving = nil
     local function Stop()
       self:StopMovingOrSizing()
-      local x, y = self:GetCenter()
-      local cx, cy = UIParent:GetCenter()
-      local s = self:GetScale()
-      if x and cx then
-        def.char[key] = { x * s - cx, y * s - cy }
-      end
+      Save()
       Go()
+      if dockId and Dock:TryJoin(dockId) and def.Debug then
+        def:Debug("docked %s", dockId)
+      end
       if spec.onMoved then
         spec.onMoved()
       end
@@ -493,6 +523,11 @@ function Kit.Movable(f, def, spec)
       Stop()
     end
   end)
+  if Dock and spec.dock ~= false and def.id then
+    local d = type(spec.dock) == "table" and spec.dock or {}
+    dockId = Dock:Register({ id = d.id or (def.id .. (key ~= "position" and (":" .. key) or "")), width = d.width,
+      fixed = d.fixed, onWidth = d.onWidth, secure = spec.secure }, f, Save, Place)
+  end
   Place()
   return Place
 end
@@ -629,6 +664,313 @@ function Kit.Card(def, spec)
   if spec.move then
     f.place = Kit.Movable(f, def, spec.move)
   end
+  f:Hide()
+  return f
+end
+
+-------------------------------------------------------------------------------
+-- Kit.Panel: a feature's floating widget (Layer Bridge, GPH Tracker, ...) as
+-- Leveling BiS's side panel (its wish list panel, W.Window + W.TitleBand +
+-- W.PanelIcon; ARL theme, used with its author's permission): the window's
+-- fill and 1px edge, a 30 px title band (darker, a faint rule under it) with
+-- the feature's drawn sign 18 across in the accent, the title in softened
+-- gold, an optional small status text after it, bare signs and the close
+-- cross on the band's right. A click on the title band folds the panel, a
+-- drag moves it (no +/- buttons, the user's call 2026-12-19); while the
+-- mouse is on the band, Leveling BiS's chevron shows which way it folds.
+-- Blizzard theme: the tooltip box, a 24 px band, the game's gold title.
+--
+--   local p = Kit.Panel(def, {
+--     width = 252, icon = "SignLayers", title = "Layer A",
+--     top = 20,                      -- px always shown under the band (else 0)
+--     folded = fn() -> bool,         -- foldable when given; onFold(bool) sets it
+--     onFold = fn(folded),
+--     close = fn,                    -- the close cross (else none)
+--     move = { x, y, key, onMoved }, -- Kit.Movable on the panel
+--   })
+--   p.top, p.body                    frames to fill (body hides when folded)
+--   p:SetTitle(text) p:SetStatus(text, r, g, b) p:SetIconColor(r, g, b)
+--   p:AddSign(file, tip, onClick)    bare signs on the band, right to left
+--   p:SetBodyHeight(h) p:Fit()       height from top + body (+ fold)
+--   p:SetLocked(bool)                no dragging
+-------------------------------------------------------------------------------
+
+Kit.PANEL = { band = 30, bandBlizzard = 24, pad = 8, icon = 18, gap = 6 }
+
+function Kit.Panel(def, spec)
+  spec = spec or {}
+  local P = Kit.PANEL
+  local own = Skin:IsOwn()
+  local E = Skin.EDGE
+  local band = own and P.band or P.bandBlizzard
+  local f = Skin:CreateTooltipWindow(spec.name, spec.parent or UIParent)
+  f:SetFrameStrata(spec.strata or "MEDIUM")
+  f:SetWidth(spec.width or 252)
+  f:SetClampedToScreen(true)
+  f:EnableMouse(true)
+  f.bandH = band
+  f.topH, f.bodyH = spec.top or 0, 0
+
+  if own then
+    local tex = f:CreateTexture(nil, "BORDER")
+    tex:SetPoint("TOPLEFT", E, -E)
+    tex:SetPoint("TOPRIGHT", -E, -E)
+    tex:SetHeight(band)
+    tex:SetColorTexture(0, 0, 0, 0.35)
+    f.rule = Kit.Rule(f, 0.08)
+    f.rule:SetPoint("TOPLEFT", tex, "BOTTOMLEFT")
+    f.rule:SetPoint("TOPRIGHT", tex, "BOTTOMRIGHT")
+  end
+
+  local head = CreateFrame("Button", nil, f)
+  head:SetPoint("TOPLEFT", E, -E)
+  head:SetPoint("TOPRIGHT", -E, -E)
+  head:SetHeight(band)
+  head:RegisterForClicks("LeftButtonUp")
+  f.head = head
+
+  f.icon = head:CreateTexture(nil, "OVERLAY")
+  f.icon:SetSize(P.icon, P.icon)
+  f.icon:SetPoint("LEFT", own and 10 or 6, 0)
+  f.title = head:CreateFontString(nil, "OVERLAY")
+  f.title:SetFontObject(Skin:FontObject(own and "GameFontNormal" or "GameFontNormalSmall"))
+  f.title:SetJustifyH("LEFT")
+  f.title:SetWordWrap(false)
+  if own then
+    f.title:SetTextColor(Skin:TitleColor())
+  end
+
+  local function SetIcon(file)
+    file = Skin:SignFile(file)
+    f.icon:SetTexture(file)
+    f.icon.sign = not (type(file) == "string" and file:find("Icons"))
+    if f.icon.sign then
+      f.icon:SetTexCoord(0, 1, 0, 1)
+    else
+      f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    f.icon:SetShown(file ~= nil)
+    f.title:ClearAllPoints()
+    if file then
+      f.title:SetPoint("LEFT", f.icon, "RIGHT", 7, 0)
+    else
+      f.title:SetPoint("LEFT", own and 12 or 6, 0)
+    end
+  end
+  function f:SetIcon(file)
+    SetIcon(file)
+    self:SetIconColor(self.iconColor and unpack(self.iconColor))
+  end
+  -- The sign's colour: the accent (nil), or a state's.
+  function f:SetIconColor(r, g, b)
+    self.iconColor = r and { r, g, b } or nil
+    if not self.icon.sign then
+      self.icon:SetVertexColor(1, 1, 1)
+    elseif r then
+      self.icon:SetVertexColor(r, g, b)
+    else
+      self.icon:SetVertexColor(Skin:Accent())
+    end
+  end
+
+  -- The right end of the band: the close cross, then the signs leftwards.
+  local rightmost
+  if spec.close then
+    if own then
+      f.close = Skin:CloseButton(f, spec.close)
+    else
+      f.close = Kit.SmallButton(f, "x", 18)
+      f.close:SetPoint("TOPRIGHT", -(E + 3), -(E + (band - Kit.CARD.button) / 2))
+      def:Script(f.close, "OnClick", spec.close)
+    end
+    f.close:SetFrameLevel(head:GetFrameLevel() + 2)
+    rightmost = f.close
+  end
+  f.signs = {}
+  function f:AddSign(file, tip, onClick)
+    local b = Skin:BareSign(self, file)
+    b:SetFrameLevel(head:GetFrameLevel() + 2)
+    local prev = self.signs[#self.signs] or rightmost
+    if prev then
+      b:SetPoint("RIGHT", prev, "LEFT", prev == rightmost and -4 or -2, 0)
+    else
+      b:SetPoint("TOPRIGHT", -(E + 6), -(E + (band - 18) / 2))
+    end
+    if onClick then
+      def:Script(b, "OnClick", onClick)
+    end
+    if tip then
+      b.onEnter = function(self)
+        local t, text = tip, nil
+        if type(tip) == "function" then
+          t, text = tip()
+        elseif type(tip) == "table" then
+          t, text = tip[1], tip[2]
+        end
+        if t then
+          Kit.SimpleTooltip(self, t, type(text) == "function" and text() or text)
+        end
+      end
+    end
+    self.signs[#self.signs + 1] = b
+    self:Lay()
+    return b
+  end
+
+  -- Leveling BiS's chevron, while the mouse is on a foldable band: down to
+  -- unfold, up to fold.
+  f.caret = head:CreateTexture(nil, "OVERLAY")
+  f.caret:SetSize(10, 10)
+  f.caret:SetTexture(Skin.MEDIA .. "Caret")
+  f.caret:SetVertexColor(0.5, 0.5, 0.5)
+  f.caret:SetAlpha(0)
+
+  f.status = head:CreateFontString(nil, "OVERLAY")
+  f.status:SetFontObject(Skin:FontObject("GameFontHighlightSmall"))
+  f.status:SetJustifyH("LEFT")
+  f.status:SetWordWrap(false)
+
+  -- Lays out the band's middle: the chevron left of the signs, the status
+  -- between the title and it.
+  function f:Lay()
+    local leftOf = self.signs[#self.signs] or rightmost
+    self.caret:ClearAllPoints()
+    if leftOf then
+      self.caret:SetPoint("RIGHT", leftOf, "LEFT", -4, 0)
+    else
+      self.caret:SetPoint("RIGHT", head, "RIGHT", -10, 0)
+    end
+    self.status:ClearAllPoints()
+    self.status:SetPoint("LEFT", self.title, "RIGHT", 6, 0)
+    self.status:SetPoint("RIGHT", self.caret, "LEFT", -4, 0)
+  end
+
+  function f:SetTitle(text)
+    self.title:SetText(text or "")
+  end
+  function f:SetStatus(text, r, g, b)
+    self.status:SetText(text or "")
+    if r then
+      self.status:SetTextColor(r, g, b)
+    else
+      self.status:SetTextColor(Skin:Dim())
+    end
+  end
+
+  f.top = CreateFrame("Frame", nil, f)
+  f.top:SetPoint("TOPLEFT", E + P.pad, -(E + band + P.pad))
+  f.top:SetPoint("TOPRIGHT", -(E + P.pad), -(E + band + P.pad))
+  f.top:SetHeight(math.max(1, f.topH))
+  f.body = CreateFrame("Frame", nil, f)
+  f.body:SetPoint("LEFT", E + P.pad, 0)
+  f.body:SetPoint("RIGHT", -(E + P.pad), 0)
+  f.body:SetHeight(1)
+
+  local function Folded()
+    return spec.folded and spec.folded() and true or false
+  end
+  f.IsFolded = Folded
+  f.foldable = spec.folded ~= nil
+
+  function f:SetBodyHeight(h)
+    self.bodyH = math.max(0, h or 0)
+    self:Fit()
+  end
+  function f:SetTopHeight(h)
+    self.topH = math.max(0, h or 0)
+    self.top:SetHeight(math.max(1, self.topH))
+    self:Fit()
+  end
+  function f:Fit()
+    local folded = Folded()
+    local h = 2 * E + band
+    local y = E + band
+    self.top:SetShown(self.topH > 0)
+    if self.topH > 0 then
+      y = y + P.pad + self.topH
+    end
+    local showBody = not folded and self.bodyH > 0
+    self.body:SetShown(showBody)
+    if showBody then
+      local gap = self.topH > 0 and P.gap or P.pad
+      self.body:ClearAllPoints()
+      self.body:SetPoint("TOPLEFT", E + P.pad, -(y + gap))
+      self.body:SetPoint("TOPRIGHT", -(E + P.pad), -(y + gap))
+      self.body:SetHeight(self.bodyH)
+      y = y + gap + self.bodyH
+    end
+    if y > E + band then
+      h = y + P.pad + E
+    end
+    self:SetHeight(math.ceil(h))
+    if self.rule then
+      self.rule:SetShown(y > E + band)
+    end
+    -- (the chevron points the way a click goes: down to unfold)
+    if folded then
+      self.caret:SetTexCoord(0, 1, 0, 1)
+    else
+      self.caret:SetTexCoord(0, 1, 1, 0)
+    end
+  end
+
+  def:Script(head, "OnEnter", function()
+    if f.foldable then
+      f.caret:SetAlpha(1)
+      f.caret:SetVertexColor(Skin:Accent())
+    end
+    if spec.onEnter then
+      spec.onEnter(head)
+    end
+  end)
+  def:Script(head, "OnLeave", function()
+    f.caret:SetAlpha(0)
+    f.caret:SetVertexColor(0.5, 0.5, 0.5)
+    if spec.onLeave then
+      spec.onLeave(head)
+    end
+  end)
+  def:Script(head, "OnClick", function(_, button)
+    if spec.onClick and spec.onClick(button) then
+      return
+    end
+    if f.foldable and spec.onFold then
+      spec.onFold(not Folded())
+    end
+  end)
+
+  if spec.move then
+    f.place = Kit.Movable(f, def, spec.move)
+    head:RegisterForDrag("LeftButton")
+    def:Script(head, "OnDragStart", function()
+      local fn = f:GetScript("OnDragStart")
+      if fn then
+        fn(f)
+      end
+    end)
+    def:Script(head, "OnDragStop", function()
+      local fn = f:GetScript("OnDragStop")
+      if fn then
+        fn(f)
+      end
+    end)
+  end
+  function f:SetLocked(locked)
+    if locked then
+      self:RegisterForDrag()
+      head:RegisterForDrag()
+    elseif spec.move then
+      self:RegisterForDrag("LeftButton")
+      head:RegisterForDrag("LeftButton")
+    end
+  end
+
+  SetIcon(spec.icon)
+  f:SetIconColor()
+  f:SetTitle(spec.title)
+  f:SetStatus(nil)
+  f:Lay()
+  f:Fit()
   f:Hide()
   return f
 end

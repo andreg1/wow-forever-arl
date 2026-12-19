@@ -9,8 +9,12 @@
 --     point = { "CENTER", UIParent, "CENTER", 0, 60 },
 --     escClose = true,                                -- Escape closes it
 --   })
+--     icon = "PanelQuest",                            -- a sign before the title (ARL: in the accent)
+--     dock = { id = "Tier05Guide" },                  -- may join ARLE.UI.Dock's column (as Kit.Movable's)
 --   w.content   frame under the title bar (fill it)
 --   w:SetTitle(text), w.titleBar (add buttons there), w.close
+--   w:AddSign(file, { title, text }, onClick)          -- a bare sign on the band, left of the close
+--                                                      -- (Leveling BiS's look; right to left)
 local _, ns = ...
 local ARLE = ns.ARLE
 local Skin = ARLE.Skin
@@ -28,16 +32,39 @@ function Window:New(spec)
   f:SetMovable(true)
   f:EnableMouse(true)
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
   local store, key = spec.store, spec.key or "pos"
-  f:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
+  local Dock = spec.dock and ARLE.UI.Dock
+  local dockId, column
+  local function Save()
     if store then
-      local point, _, rel, x, y = self:GetPoint()
+      local point, _, rel, x, y = f:GetPoint()
       store[key] = { point, rel, x, y }
+    end
+  end
+  f:SetScript("OnDragStart", function(self)
+    if dockId and Dock:DragStart(dockId) then
+      column = true
+      return
+    end
+    self:StartMoving()
+  end)
+  f:SetScript("OnDragStop", function(self)
+    if column then
+      column = nil
+      Dock:DragStop()
+      return
+    end
+    self:StopMovingOrSizing()
+    Save()
+    if dockId then
+      Dock:TryJoin(dockId)
     end
   end)
   function f:RestorePosition()
+    if dockId and Dock:IsDocked(dockId) then
+      Dock:Changed()
+      return
+    end
     self:ClearAllPoints()
     local pos = store and store[key]
     if type(pos) == "table" and pos[1] then
@@ -46,6 +73,19 @@ function Window:New(spec)
       local p = spec.point or { "CENTER", UIParent, "CENTER", 0, 0 }
       self:SetPoint(p[1], p[2] or UIParent, p[3] or p[1], p[4] or 0, p[5] or 0)
     end
+  end
+  if Dock then
+    -- (Save reads the current point; the dock re-anchors to UIParent's
+    -- top corner, so a saved place stays a plain offset)
+    dockId = Dock:Register({ id = spec.dock.id or spec.name, width = spec.dock.width, fixed = spec.dock.fixed },
+      f, function()
+        local l, t = f:GetLeft(), f:GetTop()
+        if store and l and t then
+          store[key] = { "TOPLEFT", "BOTTOMLEFT", l, t }
+        end
+      end, function()
+        f:RestorePosition()
+      end)
   end
   f:RestorePosition()
 
@@ -85,6 +125,34 @@ function Window:New(spec)
   f.title:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
   f.title:SetWordWrap(false)
   f.title:SetText(spec.title or "")
+  -- Leveling BiS's panel icon (W.PanelIcon): its drawn sign 18 across, in the
+  -- accent, before the title.
+  if spec.icon then
+    f.icon = f.titleBar:CreateTexture(nil, "OVERLAY")
+    f.icon:SetSize(own and 18 or 14, own and 18 or 14)
+    f.icon:SetPoint("LEFT", own and 10 or 2, 0)
+    f.icon:SetTexture(Skin:SignFile(spec.icon))
+    f.icon:SetVertexColor(Skin:Accent())
+    f.title:SetPoint("LEFT", f.icon, "RIGHT", own and 7 or 4, 0)
+  end
+  f.signs = {}
+  function f:AddSign(file, tip, onClick)
+    local b = Skin:BareSign(self, file)
+    b:SetFrameLevel(self.titleBar:GetFrameLevel() + 2)
+    local prev = self.signs[#self.signs] or self.close
+    b:SetPoint("RIGHT", prev, "LEFT", prev == self.close and -4 or -2, 0)
+    if onClick then
+      b:SetScript("OnClick", onClick)
+    end
+    if tip then
+      b.onEnter = function(btn)
+        Kit.SimpleTooltip(btn, tip[1], tip[2])
+      end
+    end
+    self.signs[#self.signs + 1] = b
+    self.title:SetPoint("RIGHT", b, "LEFT", -4, 0)
+    return b
+  end
   function f:SetTitle(text)
     self.title:SetText(text or "")
   end

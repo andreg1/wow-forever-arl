@@ -12,10 +12,11 @@ local Lib = ARLE.Lib
 local Plain, Str = Lib.Plain, Lib.Str
 
 local CHANNEL_DELAY = 10 -- s after enabling before networks join channels (the player's own first)
-local LA_DEFAULTS = { help = true, hostWhileFlying = true, auto = true, sound = false, askAutoLayer = true,
-  invitesPerHour = 0 }
-local LA_KEYS = { help = "host", hostWhileFlying = "hostWhileFlying", auto = "auto", sound = "sound",
-  askAutoLayer = "askAutoLayer", invitesPerHour = "invitesPerHour" }
+local LA_DEFAULTS = { help = true, hostWhileFlying = true, hostWhileQueued = false, auto = true, autoLeave = true,
+  safeMode = true, sound = false, askAutoLayer = true, invitesPerHour = 0 }
+local LA_KEYS = { help = "host", hostWhileFlying = "hostWhileFlying", hostWhileQueued = "hostWhileQueued",
+  auto = "auto", autoLeave = "autoLeave", safeMode = "safeMode", sound = "sound", askAutoLayer = "askAutoLayer",
+  invitesPerHour = "invitesPerHour" }
 
 -------------------------------------------------------------------------------
 -- Addon messages: one router for every network's prefixes
@@ -82,6 +83,14 @@ function F:Migrate()
     c.channels.layer = c.channels.layer or "autolayer"
   end
   c.searched, c.whoRound, c.alInvitedAt, c.lineAt, c.joins = nil, nil, nil, nil, nil
+  -- 0.34.0: "Accept and leave automatically" became two switches; off stays
+  -- off for both.
+  if not c.autoSplit then
+    c.autoSplit = true
+    if self.db.auto == false then
+      self.db.autoLeave = false
+    end
+  end
 end
 
 -- Layer Anarchy is loaded (the feature stays paused): copy its settings and
@@ -192,7 +201,9 @@ function F:OnEnable()
       self.char.channels[name] = nil
     end
   end
+  LB.SortChannels() -- (ours from before a /reload, behind the game's)
   self:After(CHANNEL_DELAY, function()
+    LB.SortChannels()
     LB.Each("OnChannels")
   end)
   ArmKey()
@@ -297,7 +308,8 @@ end
 function F:ReportDetails()
   local out = {}
   local sw = {}
-  for _, k in ipairs({ "host", "auto", "askAutoLayer", "avoidVisited", "hostWhileFlying", "button", "minimized" }) do
+  for _, k in ipairs({ "host", "auto", "autoLeave", "swapWhileDead", "safeMode", "askAutoLayer", "avoidVisited",
+    "hostWhileFlying", "hostWhileQueued", "button", "minimized" }) do
     sw[#sw + 1] = k .. " " .. tostring(self.db[k])
   end
   out[#out + 1] = "switches: " .. table.concat(sw, ", ") .. ", invitesPerHour " .. tostring(self.db.invitesPerHour)
@@ -309,11 +321,7 @@ function F:ReportDetails()
       LB.Native(net) and ("left to " .. LB.Native(net)) or (LB.NetOn(net) and "on" or "off"), seen, talking,
       tostring(hosts or "-"))
   end
-  local chans = {}
-  for name, owner in pairs(self.char.channels or {}) do
-    chans[#chans + 1] = string.format("%s (%s, /%s)", name, tostring(owner), tostring(LB.ChannelId(name) or "-"))
-  end
-  out[#out + 1] = "channels: " .. (#chans > 0 and table.concat(chans, ", ") or "none")
+  out[#out + 1] = LB.ChannelReport()
   local n, limit = LB.Limit.ThisHour()
   local left = LB.Limit.Left()
   out[#out + 1] = string.format("swaps this hour %d of %d%s", n, limit,
