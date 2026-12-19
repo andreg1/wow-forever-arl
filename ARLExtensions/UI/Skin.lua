@@ -90,10 +90,10 @@ local function Try(fn, ...)
 end
 
 -- The accent: gold, or the player's class colour (Settings: Accent colour);
--- "flb" follows Forever Leveling BiS's own accent setting (its saved
--- display.accent, read only), gold without it.
+-- "flb" (the default) follows Forever Leveling BiS's own accent setting (its
+-- saved display.accent, read only), gold without it.
 local function AccentChoice()
-  local want = ARLE.db and ARLE.db.accent
+  local want = ARLE.db and ARLE.db.accent or "flb"
   if want == "flb" then
     local db = rawget(_G, "ForeverLevelingBiSDB")
     local display = type(db) == "table" and type(db.display) == "table" and db.display
@@ -474,10 +474,9 @@ function Skin:Selector(parent, width, height)
   return value
 end
 
--- A close button for a window: Leveling BiS's 20 px square with its grey
--- cross (Media/Close, 10 px) that takes the accent on hover, in the title
--- band's top right. As it looks on its main window: a dark square in a
--- button-grey 1 px frame. Blizzard: the stock one.
+-- A close button for a window: Leveling BiS's 20 px square in the button
+-- colour (no frame) with its grey cross (Media/Close, 10 px) that takes the
+-- accent on hover, in the title band's top right. Blizzard: the stock one.
 function Skin:CloseButton(parent, onClick)
   if not self:IsOwn() then
     local b = CreateFrame("Button", nil, parent, "UIPanelCloseButton")
@@ -492,8 +491,7 @@ function Skin:CloseButton(parent, onClick)
   b:SetSize(size, size)
   local inset = self.EDGE + (self.TITLE_H - size) / 2 -- (centred in the title band)
   b:SetPoint("TOPRIGHT", -inset, -inset)
-  local s = ARL.surface
-  Flat(b, { s[1] * 0.65, s[2] * 0.65, s[3] * 0.65, 1, edge = s })
+  Flat(b, ARL.surface)
   Hover(b)
   local cross = b:CreateTexture(nil, "OVERLAY")
   cross:SetSize(10, 10)

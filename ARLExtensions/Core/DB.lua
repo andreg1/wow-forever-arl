@@ -213,6 +213,12 @@ function ARLE:InitDB()
     sv.theme = "arl"
   end
   sv.themeV3, sv.ff7Sounds = nil, nil
+  -- The ARL theme is Forever Leveling BiS's look (0.32.1, the user's request): its accent too, once for everyone
+  -- (a choice made after that stays).
+  if not sv.accentFLB then
+    sv.accentFLB = true
+    sv.accent = "flb"
+  end
   self.db = sv
   self:CharModules() -- seeds this character's settings once
   ApplySettingsCopy() -- (before any feature reads its settings)

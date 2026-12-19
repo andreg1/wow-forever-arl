@@ -97,8 +97,8 @@ local function GroupHeader(index)
   h:SetHeight(GROUP_H)
   h.label = Text(h, "GameFontNormal")
   if Skin:IsOwn() then
-    -- As Leveling BiS's list sections: a 3 x 14 accent marker, the name in
-    -- white 7 px after it, no rule.
+    -- As Leveling BiS's list sections ("Equipped"): a 3 x 14 light grey
+    -- marker, the name in white 7 px after it, no rule.
     h.marker = h:CreateTexture(nil, "ARTWORK")
     h.marker:SetSize(3, 14)
     h.marker:SetPoint("BOTTOMLEFT", 6, 4)
@@ -274,7 +274,7 @@ local function RefreshList(groups)
     h:SetPoint("RIGHT")
     h.label:SetText(group.label)
     if h.marker then
-      h.marker:SetColorTexture(ar, ag, ab, 1)
+      h.marker:SetColorTexture(0.85, 0.85, 0.85, 1)
       h.label:SetTextColor(1, 1, 1)
       h.line:Hide()
     else

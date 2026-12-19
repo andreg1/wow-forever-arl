@@ -52,9 +52,9 @@ local settings = {
         { value = "class", label = "My class colour" },
         { value = "flb", label = "Same as Leveling BiS" },
       },
-      default = "gold",
+      default = "flb",
       get = function()
-        return ARLE.db.accent or "gold"
+        return ARLE.db.accent or "flb"
       end,
       set = function(value)
         ARLE.db.accent = value
