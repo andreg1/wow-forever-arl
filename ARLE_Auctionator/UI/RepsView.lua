@@ -114,7 +114,6 @@ end
 local function BuildDarkmoon(parent)
   local spec = { id = "dmf-rep", unit = "reputation", useWord = "hand-in" }
   local f
-  spec.ids = D.Ids
   spec.evaluate = function()
     return D.Rows("rep")
   end
@@ -150,7 +149,7 @@ local function BuildDarkmoon(parent)
     W.Tip(pin, "Map pin", "Puts a pin on the Faire's site on your map.")
   end
   spec.empty = function()
-    return "No turn-ins priced yet: press Refresh prices."
+    return "No turn-ins priced yet: press Scan (top right)."
   end
   spec.columns = DMF.Columns("Rep", "Per rep", function()
     return f
@@ -209,7 +208,6 @@ end
 local function BuildCamp(parent)
   local f
   local spec = { id = "camp-rep", unit = "reputation", useWord = "turn-in" }
-  spec.ids = L.Ids
   spec.evaluate = L.RepRows
   spec.plan = L.PlanRep
   spec.goals = Goal.RepGoals
@@ -227,7 +225,7 @@ local function BuildCamp(parent)
     if not L.Load().source then
       return "The supply camp's data comes from ItemTree (or QuestieDB): neither is loaded."
     end
-    return "No writs priced yet: press Refresh prices."
+    return "No writs priced yet: press Scan (top right)."
   end
   spec.columns = {
     { key = "name", label = "Writ", kind = "item", sub = CampSub, sort = function(r) return U.ItemName(r.id) end },
@@ -290,10 +288,6 @@ local function Build(parent)
     if p and p:IsShown() then
       p.Refresh()
     end
-  end
-  function v.Ids()
-    local p = panels[ns.char.sub.reps or "dmf"]
-    return p and p.Ids and p.Ids() or {}
   end
   Pick(ns.char.sub.reps or "dmf")
   return v

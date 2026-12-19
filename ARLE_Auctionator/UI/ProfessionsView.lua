@@ -131,14 +131,6 @@ local function Build(parent)
   end)
   lineSwitch:SetPoint("LEFT", switch, "RIGHT", 12, 0)
 
-  local full = W.Button(v, "Full scan", 70, 20, function()
-    if P.FullScan() then
-      ns.Tab.Status()
-    end
-  end)
-  full:SetPoint("TOPRIGHT", 0, -1)
-  W.Tip(full, "Full scan", "Reads every auction (an empty search, page by page). Slower than Refresh prices, but "
-    .. "prices everything at once: handy for long recipe lists.")
 
   local card = CreateFrame("Frame", nil, v)
   card:SetPoint("TOPLEFT", 0, -28)
@@ -254,7 +246,7 @@ local function Build(parent)
           rows[#rows + 1] = r
         end
       end
-      empty = next(mine) and "No crafts priced yet: press Refresh prices. Open your profession window once so ARL "
+      empty = next(mine) and "No crafts priced yet: press Scan (top right). Open your profession window once so ARL "
         .. "reads your recipes (ItemTree adds the rest)." or "You have no crafting profession."
       note:SetText(("%d recipes · materials at their cheapest: auction, vendor or your own craft"):format(#rows))
     elseif sub == "recipes" then
@@ -265,7 +257,7 @@ local function Build(parent)
           rows[#rows + 1] = r
         end
       end
-      empty = ns.Bridges.ItemTree.Present() and "No recipe for your professions is listed (press Refresh prices)."
+      empty = ns.Bridges.ItemTree.Present() and "No recipe for your professions is listed (press Scan (top right))."
         or "Which items teach which recipe comes from ItemTree, which isn't loaded."
       note:SetText(("%d recipes for sale you don't know"):format(#rows))
     else
@@ -291,12 +283,14 @@ local function Build(parent)
         return (a.id or 0) < (b.id or 0)
       end)
     end
+    local age = P.FullAge()
+    if not age or age >= P.FRESH then
+      note:SetText(("%sLast full scan %s: press Scan (top right) for today's prices.|r"):format(T.Hex(T.WARN),
+        age and (U.Ago(age) .. " ago") or "never"))
+    end
     l.SetRows(rows, empty)
   end
 
-  function v.Ids()
-    return PR.Ids(sub)
-  end
   ns.Script(v, "OnShow", function()
     ns.Call(v.Refresh)
   end)

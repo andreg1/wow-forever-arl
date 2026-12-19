@@ -4,7 +4,9 @@
 -- all rights reserved).
 --
 -- Top: whose upgrades (a character of yours), their spec and weapon setup (as
--- Forever Leveling BiS names them), gear for levels ahead, the gear scan.
+-- Forever Leveling BiS names them), gear for levels ahead, Scan. The gear and
+-- its prices come from Auctionator's fast scan (Scan.lua: only that one has
+-- item links); buying asks for a scan when the last is over an hour old.
 -- Then the standouts (the biggest upgrade, the best value), the max price,
 -- the smallest upgrade and how picks are ranked. Left: every slot with its
 -- pick (a +% badge, NEW for an empty slot). Right: the chosen slot's options,
@@ -14,7 +16,17 @@
 -- Shown in the ARL tab and, with /arl upgrades, in a window of its own away
 -- from the auction house (from the last scan; buying needs the auction house).
 local _, ns = ...
-local T, U, W, G = ns.Theme, ns.U, ns.W, ns.Gear
+local T, U, W, G, S, P = ns.Theme, ns.U, ns.W, ns.Gear, ns.Scan, ns.Prices
+
+local FAST_HINT = "Auctionator > Options > Advanced, tick \"Use alternate slower scan mode by default\" (that's its "
+  .. "fast scan, despite the name)"
+
+-- Seconds since the last fast scan, and whether it's too old to buy from.
+local function GearAge()
+  local at = S.At()
+  local age = at > 0 and time() - at or nil
+  return age, not age or age >= P.FRESH
+end
 
 local LEFT_W = 468
 local TOP_H = 22
@@ -96,7 +108,7 @@ local function OptionTip(tt, o, r)
   if PLANNED[o] then
     tt:AddLine("In your budget plan.", T.Accent())
   end
-  tt:AddLine(InAH() and "Right-click: on the shopping list (Buy next)." or
+  tt:AddLine(InAH() and "Right-click: buy it (the buy plan window)." or
     "Buying needs the auction house open.", 0.5, 0.5, 0.5)
 end
 
@@ -290,21 +302,24 @@ local function Build(parent, standalone)
     tt:AddLine("Click: open Forever Leveling BiS's settings.", 0.5, 0.5, 0.5)
   end)
 
-  local scanBtn = W.Button(body, "Scan gear", 80, TOP_H, function()
-    local ok, why = ns.GearScan.Start()
+  local scanBtn = W.Button(body, "Scan", 60, TOP_H, function()
+    local ok, why = S.Start()
     if not ok then
-      ns.Print("Gear scan: %s.", why)
+      ns.Print("Scan: %s.", why)
     end
     v.Refresh()
   end)
   scanBtn:SetPoint("TOPRIGHT", 0, 0)
   W.Primary(scanBtn)
   W.Tip(scanBtn, function(tt)
-    tt:AddLine("Scan gear", 1, 1, 1)
-    tt:AddLine("Reads every auction on the auction house at once (the game allows it every 15 minutes) and keeps "
-      .. "the cheapest of each piece of gear. Auctionator's Full Scan feeds it too.", T.DIM[1], T.DIM[2], T.DIM[3],
-      true)
-    local wait = ns.GearScan.Wait()
+    tt:AddLine("Scan", 1, 1, 1)
+    tt:AddLine("Runs Auctionator's Full Scan. Its fast scan reads every auction at once (the game allows it every "
+      .. "15 minutes); ARL keeps the cheapest of each piece of gear.", T.DIM[1], T.DIM[2], T.DIM[3], true)
+    if S.NeedsFast() then
+      tt:AddLine("Auctionator is set to its default scan, which has no item links: " .. FAST_HINT .. ".", T.WARN[1],
+        T.WARN[2], T.WARN[3], true)
+    end
+    local wait = S.NeedsFast() == false and S.Wait() or 0
     if wait > 0 then
       tt:AddLine(("Next scan in %s."):format(SecondsToTime and SecondsToTime(wait) or (wait .. "s")), T.WARN[1],
         T.WARN[2], T.WARN[3])
@@ -419,9 +434,14 @@ local function Build(parent, standalone)
       ns.Print("Open the auction house to buy.")
       return
     end
+    local age, old = GearAge()
+    if old then
+      ns.Print("The gear prices are from %s: press Scan first, then buy.", age and (U.Ago(age) .. " ago") or "no scan")
+      return
+    end
     local wants, n = G.Wants(opts)
-    if n > 0 and ns.Buyer.Load(label, wants) then
-      ns.Print("%s on the shopping list: press Buy next.", n == 1 and opts[1].name or (n .. " upgrades"))
+    if n > 0 and not ns.Buyer.Load(label, wants) then
+      ns.Print("a purchase is still being answered: try again in a moment.")
     end
   end
 
@@ -491,8 +511,9 @@ local function Build(parent, standalone)
   local buyPlan = W.Button(planBox, "Buy plan", 80, 20)
   buyPlan:SetPoint("TOPRIGHT", -6, -6)
   W.Primary(buyPlan)
-  W.Tip(buyPlan, "Buy plan", "Puts the plan's upgrades on the shopping list: Buy next buys them one press at a time, "
-    .. "each searched live first and never over its price plus the buy margin (Settings > Prices).")
+  W.Tip(buyPlan, "Buy plan", "Opens the buy plan window on the plan's upgrades: Buy next buys them one press at a "
+    .. "time, each searched live first and never over its price plus the buy margin (Settings > Prices). Needs a "
+    .. "scan from the last hour.")
   local planText = W.Text(planBox, "ARLEAHFontHighlightSmall")
   planText:SetPoint("BOTTOMLEFT", 8, 8)
   planText:SetPoint("RIGHT", -8, 0)
@@ -639,15 +660,16 @@ local function Build(parent, standalone)
   end
 
   local function ScanLine()
-    local busy, done, total = ns.GearScan.Progress()
+    local busy, done, total = S.Progress()
     if busy then
-      return ("%sGear scan: %s|r %s"):format(T.AccentHex(), busy, total > 0 and (done .. " / " .. total) or "")
+      return ("%sScan: %s|r %s"):format(T.AccentHex(), busy, total > 0 and (done .. " / " .. total) or "")
     end
-    local at = ns.GearScan.At()
-    if at == 0 then
-      return "No gear scan yet"
+    local age, old = GearAge()
+    if not age then
+      return "No fast scan yet"
     end
-    return ("%d pieces of gear · scanned %s ago"):format(ns.GearScan.Count(), U.Ago(time() - at))
+    return ("%s%d pieces of gear · scanned %s ago%s|r"):format(old and T.Hex(T.WARN) or "", S.Count(), U.Ago(age),
+      old and ": scan before buying" or "")
   end
 
   local function WhyEmpty(r, gk)
@@ -683,15 +705,18 @@ local function Build(parent, standalone)
       return
     end
     local r, why = G.Result(name)
-    if ns.GearScan.At() == 0 and not ns.GearScan.Busy() then
-      Block("No gear scan yet. Scan the auction house's gear (the game allows one every 15 minutes), or run "
-        .. "Auctionator's Full Scan.", InAH() and "Scan gear" or nil, function()
-        local ok, err = ns.GearScan.Start()
-        if not ok then
-          ns.Print("Gear scan: %s.", err)
-        end
-        v.Refresh()
-      end)
+    if S.At() == 0 and not S.Busy() then
+      local needsFast = S.NeedsFast()
+      Block(needsFast and ("Upgrades reads the gear from Auctionator's fast scan, which has every auction's item link. "
+        .. "Auctionator is set to its default scan: " .. FAST_HINT .. ", then Scan.")
+        or "No fast scan yet. Run Auctionator's Full Scan (the game allows a fast one every 15 minutes).",
+        InAH() and "Scan" or nil, function()
+          local ok, err = S.Start()
+          if not ok then
+            ns.Print("Scan: %s.", err)
+          end
+          v.Refresh()
+        end)
       return
     end
     block:Hide()
@@ -710,7 +735,7 @@ local function Build(parent, standalone)
     W.Enable(aheadMinus, ahead > 0)
     W.Enable(aheadPlus, ahead < MAX_AHEAD and lvl + ahead < 60)
     scanText:SetText(ScanLine())
-    W.Enable(scanBtn, InAH() and not ns.GearScan.Busy() and ns.GearScan.Wait() == 0)
+    W.Enable(scanBtn, InAH() and not S.Busy() and (S.NeedsFast() ~= false or S.Wait() == 0))
 
     -- card
     rank.Set(ns.Get("upRich") and "rich" or "value")
@@ -801,17 +826,13 @@ local function Build(parent, standalone)
       ns.Debounce("upgrades" .. tostring(v), 0.15, v.Refresh)
     end
   end
-  for _, msg in ipairs({ "GEAR", "GEAR_RESULT", "GEAR_OFFERS", "GEAR_SCAN", "GEAR_DIRTY", "BUYER", "SETTING",
-    "ITEMS" }) do
+  for _, msg in ipairs({ "GEAR", "GEAR_RESULT", "GEAR_OFFERS", "SCAN", "GEAR_DIRTY", "BUYER", "SETTING", "ITEMS" }) do
     ns.Listen(msg, Soon)
   end
   ns.Script(v, "OnShow", function()
     ns.Call(LayoutGrid)
     ns.Call(v.Refresh)
   end)
-  function v.Ids()
-    return nil -- (gear prices come from the gear scan, not Refresh prices)
-  end
   v.standalone = standalone
   return v
 end
@@ -842,14 +863,6 @@ ns.Upgrades = { Open = OpenWindow }
 
 ns.Command("upgrades", "the Upgrades view in a window (gear upgrades for you or your characters)", function()
   OpenWindow()
-end)
-ns.Command("gearscan", "scans the auction house's gear for the Upgrades view (auction house open)", function()
-  local ok, why = ns.GearScan.Start()
-  if ok then
-    ns.Print("Gear scan started.")
-  else
-    ns.Print("Gear scan: %s.", why)
-  end
 end)
 ns.Command("forget", "takes a character off the Upgrades view's list: forget <First Surname>", function(rest)
   local name = rest:match("^%s*(.-)%s*$")

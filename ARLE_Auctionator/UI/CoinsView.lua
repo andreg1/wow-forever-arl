@@ -83,7 +83,7 @@ local function SpendList(f, id, costWord, rowsFn)
   list:SetPoint("BOTTOMRIGHT", -4, 4)
   function holder.Refresh()
     local rows = rowsFn()
-    list.SetRows(rows, "Nothing priced: press Refresh prices.")
+    list.SetRows(rows, "Nothing priced: press Scan (top right).")
     return rows
   end
   return holder
@@ -96,7 +96,6 @@ end
 local function BuildTickets(parent)
   local f, spend
   local spec = { id = "dmf-tickets", unit = "tickets", useWord = "hand-in", right = SPEND_W }
-  spec.ids = D.Ids
   spec.evaluate = function()
     local rows = D.Rows("tickets")
     return rows, { held = D.Tickets() }
@@ -150,7 +149,7 @@ local function BuildTickets(parent)
     spend.Refresh()
   end
   spec.empty = function()
-    return "No turn-ins priced yet: press Refresh prices. Turn-ins stop once your Faire reputation passes their tier."
+    return "No turn-ins priced yet: press Scan (top right). Turn-ins stop once your Faire reputation passes their tier."
   end
   f = Goal.New(parent, spec)
   spend = SpendList(f, "dmf-prizes", "tickets", D.Prizes)
@@ -197,7 +196,6 @@ end
 local function BuildFavor(parent)
   local f, spend
   local spec = { id = "favor", unit = "Favor", useWord = "crate", right = SPEND_W }
-  spec.ids = L.Ids
   spec.evaluate = function()
     C.Reset()
     local held, icon = L.Favor()
@@ -252,7 +250,7 @@ local function BuildFavor(parent)
     if not ns.Bridges.ItemTree.Present() then
       return "Waylaid Crates and their bundles come from ItemTree, which isn't loaded."
     end
-    return "No crates priced yet: press Refresh prices."
+    return "No crates priced yet: press Scan (top right)."
   end
   spec.columns = {
     { key = "name", label = "Crate", kind = "item", sub = FavorSub, sort = function(r) return U.ItemName(r.id) end },
@@ -317,10 +315,6 @@ local function Build(parent)
     if p and p:IsShown() then
       p.Refresh()
     end
-  end
-  function v.Ids()
-    local p = panels[ns.char.sub.coins or "tickets"]
-    return p and p.Ids and p.Ids() or {}
   end
   Pick(ns.char.sub.coins or "tickets")
   return v

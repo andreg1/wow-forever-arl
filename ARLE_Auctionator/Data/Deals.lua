@@ -178,7 +178,7 @@ for _, msg in ipairs({ "PRICES", "HISTORY", "SETTING", "ITEMS" }) do
 end
 
 function D.Rows()
-  if not dirty or P.Busy() == "Full scan" then
+  if not dirty or ns.Scan.Busy() then
     return cache
   end
   dirty = false
@@ -229,20 +229,11 @@ function D.Check(n, kind)
   return P.Verify(ids)
 end
 
--- A full scan, then the top candidates checked.
-local checkAfterScan = false
-function D.Scan()
-  if P.FullScan() then
-    checkAfterScan = true
-    return true
-  end
-  return false
-end
-
+-- A full scan ended: with the Deals view on screen, its top candidates are checked.
 ns.Listen("FULLSCAN", function()
-  if checkAfterScan then
-    checkAfterScan = false
-    dirty = true
+  dirty = true
+  local v = ns.Tab.Shown()
+  if v and v.key == "deals" then
     D.Check(CHECK_TOP)
   end
 end)

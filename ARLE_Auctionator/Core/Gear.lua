@@ -401,7 +401,10 @@ local PLAIN = {
 local SCHOOL = { ARCANE = "arcsplpwr", FIRE = "firsplpwr", FROST = "frosplpwr", HOLY = "holsplpwr",
   NATURE = "natsplpwr", SHADOW = "shasplpwr" }
 
-local statCache = {}
+local statCache = {} -- link -> stats; emptied when a new fast scan replaces the offers (its links are new)
+ns.Listen("GEAR_SCANNED", function()
+  wipe(statCache)
+end)
 
 -- { key = value } in FLB's stat keys; percent stats as physCrit / spellCrit / physHit / spellHit / haste ... per 1%.
 -- nil while the client doesn't have the item.
@@ -788,7 +791,7 @@ end)
 local function Sig(name)
   local spec, setup = G.SpecOf(name)
   local s = Settings()
-  return table.concat({ name, tostring(spec), tostring(setup), gen, ns.GearScan.Stamp(), s.max, s.min,
+  return table.concat({ name, tostring(spec), tostring(setup), gen, ns.Scan.Stamp(), s.max, s.min,
     tostring(s.rich), tostring(s.vendorBack), tostring(s.strict), s.ahead }, "|")
 end
 
@@ -809,7 +812,7 @@ function G.Result(name)
       return r, "noweights"
     end
     res.sig = sig
-    job = { sig = sig, result = res, offers = ns.GearScan.Offers(), cursor = nil }
+    job = { sig = sig, result = res, offers = ns.Scan.Offers(), cursor = nil }
     pump.Start()
   end
   return r, (job and job.sig == sig) and "busy" or nil
@@ -924,7 +927,7 @@ end
 function G.Wants(picks)
   local wants, n = {}, 0
   for _, o in ipairs(picks) do
-    wants[o.key] = { id = o.id, variant = o.key, name = o.name, qty = 1, unit = o.price }
+    wants[o.key] = { id = o.id, variant = o.key, name = o.name, link = o.link, qty = 1, unit = o.price }
     n = n + 1
   end
   return wants, n

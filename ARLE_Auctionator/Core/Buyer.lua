@@ -9,7 +9,9 @@
 --     press 2 confirms it;
 --   * an item: one press buys the cheapest auction that fits (PlaceBid).
 -- Searching needs no press: the line's item is looked up (SendSearchQuery)
--- when it comes up and after each purchase, once ARL's own scan is idle.
+-- when it comes up and after each purchase, once Deals' Check is idle. That
+-- live search is the safety net: whatever a scan said, nothing is bought
+-- that isn't listed now at or under the line's cap.
 -- Never over the cap (the plan's unit price + the buyMargin setting; a deal's
 -- line has a hard cap with no margin), never more than the line needs (a
 -- bigger stack only when it costs no more than the need at the cap), never
@@ -17,9 +19,12 @@
 --
 -- A piece of gear from the Upgrades view is one variant (`variant`: item,
 -- random suffix, bonus IDs; Gear.VariantKey): its auction is searched by the
--- item keys browse results showed for the item (GearScan.NextKey; a browse by
+-- item keys browse results showed for the item (Prices.NextKey; a browse by
 -- name finds them when none were seen), and only auctions of that variant
 -- count.
+--
+-- The buy plan window (UI/PlanWindow.lua) shows the list: each line's state
+-- (B.LineState), the one being bought, and the Buy next button.
 --
 -- A deal's line also says what each one is worth (`value`: what a vendor
 -- pays, or the resale after the cut): every offer and every quote must still
@@ -40,7 +45,7 @@ local MAX_FAILS = 3
 
 local AH = C_AuctionHouse
 
-local lines = {} -- { id, need, cap, value, bought, spent, skip, fails, from, variant, name }
+local lines = {} -- { id, need, cap, value, bought, spent, skip, fails, from, variant, name, link }
 local step = "idle" -- idle / search / ready / quote / confirm / buying
 local cur, offer
 local sent = { at = 0, tries = 0 }
@@ -88,6 +93,51 @@ function B.Note()
   return note
 end
 
+-- The line being bought now (or the next one), or nil.
+function B.Current()
+  return cur or Line()
+end
+
+-- What the plan was (its name), or nil.
+function B.From()
+  return lines[1] and lines[1].from
+end
+
+-- A line's state for the window: "done", "skip" (with why), "now" (with what's happening), or "wait".
+function B.LineState(l)
+  if l.bought >= l.need then
+    return "done"
+  elseif l.skip then
+    return "skip", l.skip
+  elseif l == B.Current() then
+    if step == "ready" and offer then
+      return "now", ("%dx for %s"):format(offer.qty, U.Money(offer.total))
+    elseif step == "confirm" and offer then
+      return "now", ("confirm %dx for %s"):format(offer.qty, U.Money(offer.total))
+    elseif step == "quote" then
+      return "now", "asking the price..."
+    elseif step == "buying" then
+      return "now", "buying..."
+    end
+    return "now", "searching..."
+  end
+  return "wait"
+end
+
+-- Totals: spent, the most the rest can cost, lines done (bought or skipped), lines.
+function B.Totals()
+  local spent, left, done = 0, 0, 0
+  for _, l in ipairs(lines) do
+    spent = spent + l.spent
+    if l.skip or l.bought >= l.need then
+      done = done + 1
+    else
+      left = left + (l.need - l.bought) * l.cap
+    end
+  end
+  return spent, left, done, #lines
+end
+
 -------------------------------------------------------------------------------
 -- The list
 -------------------------------------------------------------------------------
@@ -110,7 +160,7 @@ function B.Load(from, wants)
       end
       if cap > 0 then
         lines[#lines + 1] = { id = w.id or id, need = w.qty, cap = cap, value = w.value, bought = 0, spent = 0,
-          fails = 0, from = from, variant = w.variant, name = w.name }
+          fails = 0, from = from, variant = w.variant, name = w.name, link = w.link }
       end
     end
   end
@@ -122,8 +172,25 @@ function B.Load(from, wants)
   end)
   step, cur, offer, note = "idle", nil, nil, nil
   B.Pump()
+  ns.PlanWindow.Show()
   Changed()
   return true
+end
+
+-- Skips the line being bought (the player's choice in the window): the next one comes up.
+function B.Skip()
+  local l = B.Current()
+  if not l or step == "buying" then
+    return
+  end
+  if step == "quote" or step == "confirm" then
+    pcall(AH.CancelCommoditiesPurchase)
+  end
+  l.skip = "skipped"
+  note = ("%s skipped"):format(LineName(l))
+  step, cur, offer, sent.tries = "idle", nil, nil, 0
+  Changed()
+  B.Pump()
 end
 
 function B.Clear()
@@ -142,22 +209,30 @@ end
 local pump
 local Answered
 
+-- Browses for an item by its name (a gear line's item keys come back with the results). False when its name isn't
+-- known yet.
+local function Browse(id)
+  local name = U.Item(id).name
+  if not name then
+    return false
+  end
+  return pcall(AH.SendBrowseQuery, { searchString = name, sorts = P.PriceSorts(), filters = {}, itemClassFilters = {} })
+end
+
 local function Search(l)
-  if P.Busy() then
-    return -- (ARL's own scan answers first; the gear scan only reads what the game already sent)
+  if P.Busy() > 0 then
+    return -- (Deals' Check answers first)
   end
   local okReady, ready = pcall(AH.IsThrottledMessageSystemReady)
   if okReady and ready == false then
     return
   end
-  local sorts = Enum and Enum.AuctionHouseSortOrder and { { sortOrder = Enum.AuctionHouseSortOrder.Price,
-    reverseSort = false } } or {}
   local key = P.Key(l.id)
   if l.variant then
     -- gear: each item key browse results showed for it, then a browse by name for more, then it's gone
-    key = ns.GearScan.NextKey(l)
+    key = P.NextKey(l)
     if not key then
-      if not l.browsed and ns.GearScan.Browse(l.id) then
+      if not l.browsed and Browse(l.id) then
         l.browsed = true
         step, cur, offer = "browse", l, nil
         sent.at = GetTime()
@@ -172,7 +247,7 @@ local function Search(l)
       return
     end
   end
-  if pcall(AH.SendSearchQuery, key, sorts, true) then
+  if pcall(AH.SendSearchQuery, key, P.PriceSorts(), true) then
     step, cur, offer = "search", l, nil
     sent.at, sent.tries = GetTime(), sent.tries + 1
     ns.Trace("buy: searching %s (try %d)", LineName(l), sent.tries)
@@ -248,10 +323,16 @@ function Answered(o)
   if o then
     offer, step = o, "ready"
     note = ("%dx %s for %s"):format(o.qty, LineName(l), U.Money(o.total))
+    if l.variant then
+      ns.Scan.Seen(l.variant, math.floor(o.unit))
+    end
   else
-    l.skip = "gone"
+    l.skip = "nothing at or under " .. U.Money(l.cap)
     note = ("%s: nothing at or under %s"):format(LineName(l), U.Money(l.cap))
     step, cur, offer = "idle", nil, nil
+    if l.variant then
+      ns.Scan.Seen(l.variant, nil) -- (sold, or dearer than its cap: the Upgrades view stops offering it)
+    end
   end
   Changed()
 end
@@ -420,8 +501,8 @@ pump = ns.Pump(0.25, function()
       return false
     end
     Search(l)
-  elseif step == "browse" and (ns.GearScan.HasKeys(cur) or now - sent.at > SEARCH_WAIT) then
-    -- (a browse for a gear line came back, its keys read by GearScan: search them; or it never came)
+  elseif step == "browse" and (P.HasKeys(cur) or now - sent.at > SEARCH_WAIT) then
+    -- (a browse for a gear line came back, its keys read by Prices: search them; or it never came)
     step, cur = "idle", nil
   elseif step == "search" and now - sent.at > SEARCH_WAIT then
     if sent.tries >= SEARCH_TRIES then
@@ -450,24 +531,5 @@ end
 ns.On("AUCTION_HOUSE_SHOW", function()
   B.Pump()
 end)
-
--- The tooltip of the bar: each line's progress.
-function B.Explain(tt)
-  local spent, left = 0, 0
-  for _, l in ipairs(lines) do
-    local name = LineName(l)
-    local state = l.skip and ("|cffff8080" .. l.skip .. "|r") or (l.bought >= l.need and "|cff40ff40done|r")
-      or ("up to " .. U.Money(l.cap) .. " each")
-    tt:AddDoubleLine(("%d/%d %s"):format(l.bought, l.need, name), state, 1, 1, 1, 1, 1, 1)
-    spent = spent + l.spent
-    if not l.skip then
-      left = left + math.max(0, l.need - l.bought) * l.cap
-    end
-  end
-  tt:AddLine(" ")
-  tt:AddDoubleLine("Spent", U.Money(spent), 0.8, 0.8, 0.8, 1, 1, 1)
-  tt:AddDoubleLine("The rest, at most", U.Money(left), 0.8, 0.8, 0.8, 1, 1, 1)
-  tt:AddLine("Purchases arrive by mail.", 0.6, 0.6, 0.6)
-end
 
 -- (the key binding, CLICK ARLE_BuyNext:LeftButton, and its label are the host's: Bindings.xml, Secure.lua)

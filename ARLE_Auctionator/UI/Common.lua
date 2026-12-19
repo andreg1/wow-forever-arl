@@ -1,65 +1,11 @@
 -- What the Reps and Coins views share: the goal panel (a header with where you
 -- stand, a goal and a budget; the list of ways, cheapest per gain first, the
 -- plan's rows marked with their count and hand-in order; a footer with the
--- plan and its buttons), the shopping list's bar, and row tooltips.
+-- plan and its buttons), and row tooltips. Buy plan fills the shopping list,
+-- shown in the buy plan window (PlanWindow.lua). A plan whose prices are older
+-- than an hour (Prices.FRESH) asks for an Auctionator search of them first.
 local _, ns = ...
 local T, U, W, P, C = ns.Theme, ns.U, ns.W, ns.Prices, ns.Costs
-
--------------------------------------------------------------------------------
--- The shopping list's bar (bottom of the tab)
--------------------------------------------------------------------------------
-
-local BuyBar = {}
-ns.BuyBar = BuyBar
-
-function BuyBar.Build(parent)
-  local B = ns.Buyer
-  local buy = W.Button(parent, "Buy next", 110, 22, function()
-    B.Press()
-  end, "ARLE_BuyNext")
-  buy:SetPoint("LEFT", 0, 0)
-  W.Primary(buy)
-  W.Tip(buy, function(tt)
-    tt:AddLine("Buy next", 1, 1, 1)
-    tt:AddLine("Each press buys the next thing on the shopping list (the game takes one purchase per press). A "
-      .. "stack of a commodity takes a second press to confirm its price. Bind a key to it under Key Bindings > "
-      .. "AddOns > ARL Extensions (Auction house: buy next).", T.DIM[1], T.DIM[2], T.DIM[3], true)
-    if B.Active() then
-      tt:AddLine(" ")
-      B.Explain(tt)
-    end
-  end)
-  local clear = W.Button(parent, "Clear", 50, 22, function()
-    B.Clear()
-  end)
-  clear:SetPoint("LEFT", buy, "RIGHT", 4, 0)
-  local text = W.Text(parent, "ARLEAHFontHighlightSmall")
-  text:SetPoint("LEFT", clear, "RIGHT", 10, 0)
-  text:SetPoint("RIGHT", -4, 0)
-  local function Paint()
-    local label, can = B.State()
-    buy:SetText(label)
-    W.Enable(buy, can)
-    local lines = B.Lines()
-    if #lines == 0 then
-      text:SetText("|cff9aa0aaShopping list empty: a plan's |rBuy plan|cff9aa0aa fills it.|r")
-      clear:Hide()
-      return
-    end
-    clear:Show()
-    local done, n = 0, 0
-    for _, l in ipairs(lines) do
-      n = n + 1
-      if l.bought >= l.need or l.skip then
-        done = done + 1
-      end
-    end
-    local note = B.Note()
-    text:SetText(("%d/%d bought%s"):format(done, n, note and (" · " .. note) or ""))
-  end
-  ns.Listen("BUYER", Paint)
-  Paint()
-end
 
 -------------------------------------------------------------------------------
 -- Row tooltips
@@ -113,7 +59,7 @@ ns.Goal = Goal
 local HEAD_H = 58
 
 -- spec = {
---   id, unit ("reputation" / "tickets" / "Favor"), columns, ids() -> items to price,
+--   id, unit ("reputation" / "tickets" / "Favor"), columns,
 --   evaluate() -> rows, ctx; plan(rows, need, budget) -> result (with .buy, .real),
 --   head(ctx) -> { title, value text, share (0..1), planned (share the plan adds), color, info, ticks },
 --   goals(ctx) -> { { key, text, need, icon } } (the first is the default), tooltip(tt, row), action(row) }
@@ -178,21 +124,15 @@ function Goal.New(parent, spec)
   W.Fill(foot, T.CARD)
   local search = W.Button(foot, "Search", 60, 20)
   search:SetPoint("RIGHT", -2, 0)
-  local buy = W.Button(foot, "Buy plan", 70, 20)
+  local buy = W.Button(foot, "Buy plan", 84, 20)
   buy:SetPoint("RIGHT", search, "LEFT", -4, 0)
   W.Primary(buy)
-  local verify = W.Button(foot, "Verify", 60, 20)
-  verify:SetPoint("RIGHT", buy, "LEFT", -4, 0)
   local summary = W.Text(foot, "ARLEAHFontHighlightSmall")
   summary:SetPoint("LEFT", 8, 0)
-  summary:SetPoint("RIGHT", verify, "LEFT", -8, 0)
-  W.Tip(verify, "Verify", "Reads the real listings of everything the plan buys (one search each) and prices the "
-    .. "quantities along them: buying 144 of something costs more than 144 x the cheapest one.")
-  W.Tip(buy, "Buy plan", "Puts what the plan buys on the shopping list (bottom bar), each at most the plan's price "
-    .. "plus the margin from Settings. Then press Buy next.")
-  W.Tip(search, "Search", "Opens Auctionator's Shopping tab on what the plan buys.")
+  summary:SetPoint("RIGHT", buy, "LEFT", -8, 0)
+  W.Tip(search, "Search", "Opens Auctionator's Shopping tab on what the plan buys. ARL reads what it finds.")
 
-  local res
+  local res, stale = nil, {}
 
   local function Wants()
     local ids = {}
@@ -202,25 +142,33 @@ function Goal.New(parent, spec)
     return ids
   end
 
-  ns.Script(verify, "OnClick", function()
-    if P.Verify(Wants()) == 0 then
-      f.Refresh()
+  W.Tip(buy, function(tt)
+    if #stale > 0 then
+      tt:AddLine("Search first", 1, 1, 1)
+      tt:AddLine(("%s of this plan %s prices older than an hour. Searches %s with Auctionator (its Shopping tab), "
+        .. "then come back here and Buy plan."):format(U.Plural(#stale, "item"), #stale == 1 and "has" or "have",
+        #stale == 1 and "it" or "them"), T.DIM[1], T.DIM[2], T.DIM[3], true)
+    else
+      tt:AddLine("Buy plan", 1, 1, 1)
+      tt:AddLine("Opens the buy plan window on what the plan buys, each at most the plan's price plus the margin "
+        .. "from Settings. Then press Buy next: each one is searched live before it's bought.", T.DIM[1], T.DIM[2],
+        T.DIM[3], true)
     end
   end)
   ns.Script(buy, "OnClick", function()
-    if res and res.buy and next(res.buy) then
+    if #stale > 0 then
+      if not P.Search(stale) then
+        ns.Print("Auctionator couldn't search: open the auction house.")
+      end
+    elseif res and res.buy and next(res.buy) then
       if not ns.Buyer.Load(spec.id, res.buy) then
         ns.Print("a purchase is still being answered: try again in a moment.")
       end
     end
   end)
   ns.Script(search, "OnClick", function()
-    local names = {}
-    for _, id in ipairs(Wants()) do
-      names[#names + 1] = U.ItemName(id)
-    end
-    if not ns.Bridges.Auctionator.Search(names) then
-      ns.Print("Search needs Auctionator.")
+    if not P.Search(Wants()) then
+      ns.Print("Auctionator couldn't search: open the auction house.")
     end
   end)
 
@@ -265,7 +213,7 @@ function Goal.New(parent, spec)
       r.dim = r.blocked ~= nil
     end
     f.thirds = Common.Thirds(rows, "perGain")
-    list.SetRows(rows, spec.empty and spec.empty(ctx) or "Nothing listed yet: press Refresh prices.")
+    list.SetRows(rows, spec.empty and spec.empty(ctx) or "Nothing priced yet: press Scan (top right).")
     budget.Refresh()
 
     -- header
@@ -283,22 +231,21 @@ function Goal.New(parent, spec)
     end
     local text
     if uses == 0 then
-      text = need and need > 0 and "|cff9aa0aaNo plan: nothing priced reaches the goal. Refresh prices.|r"
+      text = need and need > 0 and "|cff9aa0aaNo plan: nothing priced reaches the goal. Scan (top right).|r"
         or "|cff9aa0aaPick a goal or a budget for a plan.|r"
+      stale = {}
+      buy:SetText("Buy plan")
       W.Enable(buy, false)
-      W.Enable(verify, false)
       W.Enable(search, false)
     else
-      local verified = true
-      for id in pairs(res.buy or {}) do
-        if not P.Ladder(id) then
-          verified = false
-        end
-      end
+      stale = P.Stale(Wants())
+      buy:SetText(#stale > 0 and "Search first" or "Buy plan")
       local cost = res.real or res.cost
-      text = ("Plan: %s for %s %s · %s%s"):format(U.Plural(uses, spec.useWord or "use"),
-        T.Hex(T.GAIN) .. "+" .. BreakUpLargeNumbers(math.floor(res.gain)) .. "|r", spec.unit,
-        U.Money(cost), next(res.buy or {}) and (verified and " |cff40ff40verified|r" or " |cff9aa0aaestimate|r") or "")
+      text = ("Plan: %s for %s %s · %s"):format(U.Plural(uses, spec.useWord or "use"),
+        T.Hex(T.GAIN) .. "+" .. BreakUpLargeNumbers(math.floor(res.gain)) .. "|r", spec.unit, U.Money(cost))
+      if #stale > 0 then
+        text = text .. (" %s(%d over 1 h old)|r"):format(T.Hex(T.WARN), #stale)
+      end
       if res.short then
         text = text .. " |cffff9a40(short of the goal)|r"
       elseif res.capped then
@@ -306,8 +253,7 @@ function Goal.New(parent, spec)
       end
       local anyBuy = next(res.buy or {}) ~= nil
       W.Enable(buy, anyBuy)
-      W.Enable(verify, anyBuy)
-      W.Enable(search, anyBuy and ns.Bridges.Auctionator.Present())
+      W.Enable(search, anyBuy)
     end
     summary:SetText(text)
     if spec.after then
@@ -315,7 +261,6 @@ function Goal.New(parent, spec)
     end
   end
 
-  f.Ids = spec.ids
   ns.Script(f, "OnShow", function()
     ns.Call(f.Refresh)
   end)

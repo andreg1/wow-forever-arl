@@ -6,9 +6,10 @@
 --             (`Data:Get("Supplies")`) and vendor prices (`ItemTreeAPI.GetItemFacts`).
 --   QuestieDB (GPL-3) Forever's quest records (`QuestDB.Get(id, field)`):
 --             reputation rewards, caps and level requirements.
---   Auctionator (all rights reserved) its documented API v1 only, through
---             ARLE.Bridge.Auctionator: last known prices and their age, and its
---             exact multi-search.
+--   Auctionator (all rights reserved, a hard dependency of the pack) through
+--             ARLE.Bridge.Auctionator: its documented API v1 (last known prices
+--             and their age, its exact multi-search, the update callback), its
+--             Full Scan button and its scan-mode setting (read only).
 --
 -- Every lookup is guarded: a missing addon, or one that changed, gives nil.
 local _, ns = ...
@@ -207,13 +208,17 @@ function A.Age(id)
   return type(d) == "number" and d or nil
 end
 
--- Opens Auctionator's Shopping tab on these exact names. Returns false without Auctionator.
+-- Opens Auctionator's Shopping tab on these exact names (the auction house open). False when it couldn't.
 function A.Search(names)
   if #names == 0 then
     return false
   end
   return (AB.SearchExact(names))
 end
+
+A.ScanButton = AB.ScanButton
+A.StartFullScan = AB.StartFullScan
+A.FastScan = AB.FastScan
 
 -- Tells fn when Auctionator has new prices (registered once a session: there is no unregister).
 local dbHooked

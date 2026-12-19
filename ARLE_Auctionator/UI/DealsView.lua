@@ -206,20 +206,12 @@ local function Build(parent)
   end)
   switch:SetPoint("TOPLEFT")
 
-  local scan = W.Button(v, "Scan", 60, 20, function()
-    if D.Scan() then
-      ns.Tab.Status()
-    end
-  end)
-  scan:SetPoint("TOPRIGHT", 0, -1)
-  W.Tip(scan, "Scan", "Reads every auction (a full scan, page by page), keeps today's prices for the trends, then "
-    .. "checks the most promising deals' live listings.")
   local check = W.Button(v, "Check", 60, 20, function()
     if D.Check(D.CHECK_TOP, kind ~= "all" and kind or nil) > 0 then
       ns.Tab.Status()
     end
   end)
-  check:SetPoint("RIGHT", scan, "LEFT", -4, 0)
+  check:SetPoint("TOPRIGHT", 0, -1)
   W.Tip(check, "Check", ("Reads the live listings of the next %d deals not checked yet (one search each): how many "
     .. "are really worth buying, and the profit, auction by auction."):format(D.CHECK_TOP))
 
@@ -272,12 +264,24 @@ local function Build(parent)
   local buyAll = W.Button(foot, "Buy vendor deals", 130, 20)
   buyAll:SetPoint("RIGHT", 0, 0)
   W.Primary(buyAll)
-  W.Tip(buyAll, "Buy vendor deals", "Puts every checked vendor deal on the shopping list, each capped under its "
+  W.Tip(buyAll, "Buy vendor deals", "Opens the buy plan window on every checked vendor deal, each capped under its "
     .. "vendor price: Buy next buys them one press at a time, each searched live first. Resale deals go one by one, "
     .. "from the panel on the right (they're a judgement call).")
 
   local rowsNow = {}
   local lists = {}
+  ns.Script(buyAll, "OnClick", function()
+    local out = {}
+    for _, r in ipairs(rowsNow) do
+      if r.kind == "vendor" then
+        out[#out + 1] = r
+      end
+    end
+    local wants, k = D.Wants(out)
+    if k > 0 and not ns.Buyer.Load("Vendor deals", wants) then
+      ns.Print("a purchase is still being answered: try again in a moment.")
+    end
+  end)
   local function Tooltip(tt, r)
     Common.ItemTip(tt, r.id, function()
       tt:AddLine("ARL", T.TITLE[1], T.TITLE[2], T.TITLE[3])
@@ -301,8 +305,40 @@ local function Build(parent)
     l:Hide()
   end
 
+  -- the pane's buttons: for a deal Buy / Check / Hide, for a trend Search now
+  local paneRow, paneMode
+  ns.Script(pane.b1, "OnClick", function()
+    local row = paneRow
+    if not row then
+      return
+    end
+    if paneMode == "deal" then
+      local wants, n = D.Wants({ row })
+      if n > 0 and not ns.Buyer.Load("Deal", wants) then
+        ns.Print("a purchase is still being answered: try again in a moment.")
+      end
+    else
+      P.Verify({ row.id }, true)
+      ns.Tab.Status()
+    end
+  end)
+  ns.Script(pane.b2, "OnClick", function()
+    if paneRow then
+      P.Verify({ paneRow.id }, true)
+      ns.Tab.Status()
+    end
+  end)
+  ns.Script(pane.b3, "OnClick", function()
+    if paneRow then
+      ns.db.hidden[paneRow.id] = true
+      D.Dirty()
+      v.Refresh()
+    end
+  end)
+
   -- the pane for a deal / for a trend row
   local function PaneDeal(row)
+    paneRow, paneMode = row, "deal"
     pane:Clear()
     if not row then
       pane.icon.Show2(false)
@@ -326,33 +362,15 @@ local function Build(parent)
     pane.b1:SetText("Buy")
     pane.b1:Show()
     W.Enable(pane.b1, row.checked and row.qty > 0)
-    ns.Script(pane.b1, "OnClick", function()
-      local wants, n = D.Wants({ row })
-      if n > 0 and ns.Buyer.Load("Deal", wants) then
-        ns.Print("%s on the shopping list: press Buy next.", U.ItemName(row.id))
-      end
-    end)
     pane.b2:SetText(row.checked and "Check again" or "Check")
     pane.b2:Show()
     W.Fit(pane.b2, 80)
-    ns.Script(pane.b2, "OnClick", function()
-      local l = P.Ladder(row.id)
-      if l then
-        l.at = -math.huge -- (forces a new read)
-      end
-      P.Verify({ row.id })
-      ns.Tab.Status()
-    end)
     pane.b3:SetText("Hide")
     pane.b3:Show()
-    ns.Script(pane.b3, "OnClick", function()
-      ns.db.hidden[row.id] = true
-      D.Dirty()
-      v.Refresh()
-    end)
   end
 
   local function PaneTrend(row)
+    paneRow, paneMode = row, "trend"
     pane:Clear()
     for _, b in ipairs({ pane.b1, pane.b2, pane.b3 }) do
       b:Hide()
@@ -361,7 +379,7 @@ local function Build(parent)
       pane.icon.Show2(false)
       pane.name:SetText("")
       pane.sub:SetText("")
-      pane.chart.Set(nil, nil, nil, nil, search ~= "" and "Nothing found." or "No prices kept yet: Scan once.")
+      pane.chart.Set(nil, nil, nil, nil, search ~= "" and "Nothing found." or "No prices kept yet: press Scan.")
       return
     end
     pane.icon.Show2(true)
@@ -396,14 +414,6 @@ local function Build(parent)
     W.Fit(pane.b1, 80)
     pane.b1:Show()
     W.Enable(pane.b1, true)
-    ns.Script(pane.b1, "OnClick", function()
-      local l = P.Ladder(row.id)
-      if l then
-        l.at = -math.huge
-      end
-      P.Verify({ row.id })
-      ns.Tab.Status()
-    end)
     W.Tip(pane.b1, "Search now", "Reads its live listings (one search): today's point and the lowest price, now.")
   end
 
@@ -481,28 +491,22 @@ local function Build(parent)
       footText:SetText(n > 0 and ("%d checked vendor deal%s: %s for %s, %s profit"):format(n, n == 1 and "" or "s",
         "buy", U.Money(total), U.Money(profit)) or "|cff9aa0aaNo checked vendor deal yet.|r")
       W.Enable(buyAll, n > 0)
-      ns.Script(buyAll, "OnClick", function()
-        local out = {}
-        for _, r in ipairs(rows) do
-          if r.kind == "vendor" then
-            out[#out + 1] = r
-          end
-        end
-        local wants, k = D.Wants(out)
-        if k > 0 and ns.Buyer.Load("Vendor deals", wants) then
-          ns.Print("%d vendor deals on the shopping list: press Buy next.", k)
-        end
-      end)
       local checked = 0
       for _, r in ipairs(rows) do
         if r.checked then
           checked = checked + 1
         end
       end
-      local fresh = P.Store().full
-      note:SetText(busy == "Full scan" and "Scanning: deals are worked out when it ends."
-        or ("%d deal%s, %d checked · last full scan %s"):format(#rows, #rows == 1 and "" or "s", checked,
-          fresh > 0 and (U.Ago(time() - fresh) .. " ago") or "never"))
+      local age = P.FullAge()
+      if ns.Scan.Busy() then
+        note:SetText("Scanning: deals are worked out as prices come in.")
+      elseif not age or age >= P.FRESH then
+        note:SetText(("%sLast full scan %s: press Scan (top right) for today's deals.|r"):format(T.Hex(T.WARN),
+          age and (U.Ago(age) .. " ago") or "never"))
+      else
+        note:SetText(("%d deal%s, %d checked · full scan %s ago"):format(#rows, #rows == 1 and "" or "s", checked,
+          U.Ago(age)))
+      end
     else
       rows = TrendRows()
       note:SetText(("%d items with prices kept · two weeks a day each, then a week each"):format(#rows))
@@ -523,8 +527,8 @@ local function Build(parent)
         return a.id < b.id
       end)
     end
-    l.SetRows(rows, deals and (busy and "Searching..." or "No deal right now. Scan reads every auction, then "
-      .. "checks the best candidates live.") or "No prices kept yet: Scan once (or Refresh prices on any view).")
+    l.SetRows(rows, deals and (busy > 0 and "Checking..." or "No deal right now. Scan (top right) reads every "
+      .. "auction; Check reads the best candidates' live listings.") or "No prices kept yet: press Scan (top right).")
     rowsNow = rows
     local row = selected[sub] and Find(rows, selected[sub]) or rows[1]
     if row and not selected[sub] then
@@ -537,17 +541,6 @@ local function Build(parent)
     else
       PaneTrend(row)
     end
-  end
-
-  function v.Ids()
-    local ids = {}
-    for i, r in ipairs(rowsNow) do
-      if i > 200 then
-        break
-      end
-      ids[#ids + 1] = r.id
-    end
-    return ids
   end
 
   ns.Script(v, "OnShow", function()

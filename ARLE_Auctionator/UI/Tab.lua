@@ -1,12 +1,14 @@
 -- The ARL tab on the auction house, and the frame that holds the views.
 --
--- The tab: through LibAHTab-1-0 when a loaded addon has it (Auctionator
--- ships it for other addons' tabs: one row of tabs, no overlaps). LibAHTab
+-- The tab: through LibAHTab-1-0, which Auctionator (a hard dependency of the
+-- pack) ships for other addons' tabs: one row of tabs, no overlaps. LibAHTab
 -- lays tabs out in the order they're made, so ARL waits (up to 5 s) until
--- Auctionator's own are made and comes after them. Without it, ARL makes a
--- tab of its own after the game's tabs: its frame covers the auction house's
--- content while picked and steps aside when one of the game's tabs is
--- clicked. Either way nothing is written on Blizzard's or Auctionator's frames.
+-- Auctionator's own are made and comes after them. Nothing is written on
+-- Blizzard's or Auctionator's frames.
+--
+-- The top bar: the views' tabs, the price status (how old the last full scan
+-- is, amber past an hour: Prices.FRESH) and Scan, which presses Auctionator's
+-- Full Scan (Scan.lua: ARL sends no scan of its own).
 --
 -- Nothing is built until the auction house first opens. Views are built the
 -- first time they're shown, and repaint only while visible (debounced).
@@ -17,10 +19,10 @@ local Tab = {}
 ns.Tab = Tab
 
 local TAB_ID = "ARLExtensions"
-local TOP_H, FOOT_H = 30, 30
+local TOP_H = 30
 
-Tab.views = {} -- key -> { key, title, build(parent) -> frame (with frame.Refresh, frame.Ids) }
-local host, content, tabs, current, ownButton
+Tab.views = {} -- key -> { key, title, build(parent) -> frame (with frame.Refresh) }
+local host, content, current
 local made, waiting = false, false
 
 function Tab.Register(view)
@@ -62,35 +64,35 @@ local function Soon()
     ns.Debounce("tab", 0.15, Tab.Refresh)
   end
 end
-for _, msg in ipairs({ "PRICES", "BAGS", "CURRENCY", "FACTION", "ITEMS", "LEARNED", "RECIPES", "SETTING", "HISTORY" }) do
+for _, msg in ipairs({ "PRICES", "BAGS", "CURRENCY", "FACTION", "ITEMS", "LEARNED", "RECIPES", "SETTING", "HISTORY",
+  "GEAR_OFFERS" }) do
   ns.Listen(msg, Soon)
 end
 
 -------------------------------------------------------------------------------
--- The status line and the scan buttons
+-- The status line and Scan
 -------------------------------------------------------------------------------
 
-local status, refreshBtn, stopBtn
+local status, scanBtn
 
+-- "Full scan 12 min ago", amber past an hour; the scan's progress while one runs.
 function Tab.Status()
   if not status then
     return
   end
-  local busy = P.Busy()
-  if busy then
-    local pr = P.progress
-    status:SetText(("%s%s|r %d / %d"):format(T.AccentHex(), busy, pr.done, math.max(pr.total, pr.done)))
-    refreshBtn:Hide()
-    stopBtn:Show()
+  local what, done, total = ns.Scan.Progress()
+  if what then
+    status:SetText(("%sAuctionator scan: %s|r %s"):format(T.AccentHex(), what, total > 0 and
+      (BreakUpLargeNumbers(done) .. " / " .. BreakUpLargeNumbers(total)) or (done > 0 and done or "")))
   else
-    local at = P.Store().at
-    local text = at > 0 and ("Prices: ARL %s ago"):format(U.Ago(time() - at)) or "Prices: no ARL scan yet"
-    if ns.Bridges.Auctionator.Present() then
-      text = text .. " · Auctionator"
-    end
-    status:SetText("|cff9aa0aa" .. text .. "|r")
-    refreshBtn:Show()
-    stopBtn:Hide()
+    local age = P.FullAge()
+    local hex = (not age or age >= P.FRESH) and T.Hex(T.WARN) or "|cff9aa0aa"
+    status:SetText(hex .. (age and ("Full scan %s ago"):format(U.Ago(age)) or "No full scan yet") .. "|r")
+  end
+  W.Enable(scanBtn, not what)
+  local checks = P.Busy()
+  if checks > 0 then
+    status:SetText(status:GetText() .. (" · checking %d"):format(checks))
   end
 end
 
@@ -98,15 +100,14 @@ ns.Listen("SCAN", function()
   Tab.Status()
 end)
 
--- Refresh: price what the shown view needs.
-local function RefreshPrices()
-  local v = Tab.Shown()
-  local ids = v and v.frame and v.frame.Ids and v.frame.Ids()
-  if ids and P.Refresh(ids, "Refresh") > 0 then
-    Tab.Status()
+local function StartScan()
+  local ok, why = ns.Scan.Start()
+  if not ok then
+    ns.Print("Scan: %s.", why)
   end
+  Tab.Status()
 end
-Tab.RefreshPrices = RefreshPrices
+Tab.StartScan = StartScan
 
 -------------------------------------------------------------------------------
 -- Showing a view
@@ -173,33 +174,25 @@ local function Build()
   gear:SetPoint("RIGHT", 0, 0)
   W.Tip(gear, "Settings", "Opens the Auction House entry in /arl: how prices are counted, the buy list, deals.")
 
-  refreshBtn = W.Button(top, "Refresh prices", 100, 20, RefreshPrices)
-  refreshBtn:SetPoint("RIGHT", gear, "LEFT", -6, 0)
-  W.Fit(refreshBtn, 90)
-  W.Primary(refreshBtn)
-  W.Tip(refreshBtn, "Refresh prices", "Searches the auction house for what this view needs (a few seconds), by item "
-    .. "key in batches. Anything you or another addon search while the auction house is open is read too.")
-  stopBtn = W.Button(top, "Stop", 60, 20, function()
-    P.Stop()
+  scanBtn = W.Button(top, "Scan", 60, 20, StartScan)
+  scanBtn:SetPoint("RIGHT", gear, "LEFT", -6, 0)
+  W.Primary(scanBtn)
+  W.Tip(scanBtn, function(tt)
+    tt:AddLine("Scan", 1, 1, 1)
+    tt:AddLine("Runs Auctionator's Full Scan: every auction, read by ARL as it comes in. Views that need today's "
+      .. "prices ask for one when the last is over an hour old.", T.DIM[1], T.DIM[2], T.DIM[3], true)
+    if ns.Scan.NeedsFast() then
+      tt:AddLine("The Upgrades view needs Auctionator's fast scan: Auctionator > Options > Advanced, tick \"Use "
+        .. "alternate slower scan mode by default\".", T.WARN[1], T.WARN[2], T.WARN[3], true)
+    end
   end)
-  stopBtn:SetPoint("RIGHT", gear, "LEFT", -6, 0)
-  stopBtn:Hide()
   status = W.Text(top, "ARLEAHFontHighlightSmall", "RIGHT")
-  status:SetPoint("RIGHT", refreshBtn, "LEFT", -10, 0)
-
-  -- bottom: the shopping list
-  local foot = CreateFrame("Frame", nil, f)
-  foot:SetPoint("BOTTOMLEFT", 8, 4)
-  foot:SetPoint("BOTTOMRIGHT", -8, 4)
-  foot:SetHeight(FOOT_H - 6)
-  ns.BuyBar.Build(foot)
-  local frule = W.Rule(f, 0.08)
-  frule:SetPoint("BOTTOMLEFT", foot, "TOPLEFT", -8, 3)
-  frule:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", 8, 3)
+  status:SetPoint("RIGHT", scanBtn, "LEFT", -10, 0)
 
   content = CreateFrame("Frame", nil, f)
   content:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -6)
-  content:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", 0, 8)
+  content:SetPoint("BOTTOMRIGHT", -8, 8)
+  ns.PlanWindow.Build()
 
   ns.Script(f, "OnShow", function()
     T.Repaint() -- (ARL's accent may have changed in /arl Settings)
@@ -220,55 +213,6 @@ local function LibTab()
   return LibStub and LibStub("LibAHTab-1-0", true)
 end
 
--- ARL's own tab, after the game's tabs, when no LibAHTab is loaded.
-local function OwnTab(f)
-  local blizz = AuctionHouseFrame.Tabs or {}
-  local last = blizz[#blizz]
-  local ok, b = pcall(CreateFrame, "Button", "ARLEAuctionHouseTab", AuctionHouseFrame, "PanelTabButtonTemplate")
-  if not ok then
-    b = W.Button(AuctionHouseFrame, "ARL", 70, 24, nil, "ARLEAuctionHouseTab")
-  end
-  ownButton = b
-  b:SetText("ARL")
-  if PanelTemplates_TabResize then
-    pcall(PanelTemplates_TabResize, b, 0)
-  end
-  if last then
-    b:SetPoint("LEFT", last, "RIGHT", 3, 0)
-  else
-    b:SetPoint("TOPLEFT", AuctionHouseFrame, "BOTTOMLEFT", 20, 2)
-  end
-  local function Pick(on)
-    f:SetShown(on)
-    if on then
-      f:SetFrameLevel(AuctionHouseFrame:GetFrameLevel() + 30)
-      for _, t in ipairs(blizz) do
-        if PanelTemplates_DeselectTab then
-          pcall(PanelTemplates_DeselectTab, t)
-        end
-      end
-      if PanelTemplates_SelectTab then
-        pcall(PanelTemplates_SelectTab, b)
-      end
-    elseif PanelTemplates_DeselectTab then
-      pcall(PanelTemplates_DeselectTab, b)
-    end
-  end
-  ns.Script(b, "OnClick", function()
-    PlaySound(SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB or 841)
-    Pick(true)
-  end)
-  for _, t in ipairs(blizz) do
-    ns.HookScript(t, "OnClick", function()
-      Pick(false)
-    end)
-  end
-  ns.HookScript(AuctionHouseFrame, "OnHide", function()
-    Pick(false)
-  end)
-  Pick(false)
-end
-
 local function AuctionatorTabsMade()
   local c = rawget(_G, "AuctionatorAHTabsContainer")
   return type(c) == "table" and type(c.Tabs) == "table" and #c.Tabs > 0
@@ -280,8 +224,12 @@ local function Make(tries)
     return
   end
   local lib = LibTab()
-  if lib and ns.Bridges.Auctionator.Present() and not AuctionatorTabsMade() and tries < 50
-    and AuctionHouseFrame:IsShown() then
+  if not lib then
+    ns.Print("Auctionator's tab library (LibAHTab) isn't loaded: update Auctionator.")
+    made = true
+    return
+  end
+  if not AuctionatorTabsMade() and tries < 50 and AuctionHouseFrame:IsShown() then
     waiting = true
     ns.After(0.1, function()
       Make(tries + 1)
@@ -290,11 +238,10 @@ local function Make(tries)
   end
   made = true
   local f = Build()
-  if lib and pcall(lib.CreateTab, lib, TAB_ID, f, "ARL", "ARL Extensions") then
+  if pcall(lib.CreateTab, lib, TAB_ID, f, "ARL", "ARL Extensions") then
     Tab.mode = "LibAHTab"
   else
-    OwnTab(f)
-    Tab.mode = "own"
+    ns.Print("couldn't add the ARL tab to the auction house (LibAHTab refused).")
   end
 end
 
@@ -308,10 +255,7 @@ end)
 -- frame, and on shows them (or makes them, if the auction house is open now).
 function Tab.SetActive(on)
   local lib = LibTab()
-  local b = ownButton
-  if lib and lib.DoesIDExist and lib:DoesIDExist(TAB_ID) then
-    b = lib:GetButton(TAB_ID)
-  end
+  local b = lib and lib.DoesIDExist and lib:DoesIDExist(TAB_ID) and lib:GetButton(TAB_ID)
   if b then
     b:SetShown(on)
   end
@@ -325,13 +269,15 @@ function Tab.SetActive(on)
   end
 end
 
--- /arp: opens the tab if the auction house is open.
 ns.Command("status", "what ARL reads from where, and its scans", function()
   ns.Print("v%s · %s · tab: %s", ns.version, ns.Bridges.Status(), Tab.mode or "not made yet (open the auction house)")
-  local s = P.Store()
-  local n = 0
+  local s, n = P.Store(), 0
   for _ in pairs(s.t) do
     n = n + 1
   end
-  ns.Print("%d prices for %s, last ARL search %s ago.", n, s.key, U.Ago(s.at > 0 and time() - s.at or nil))
+  local age = P.FullAge()
+  ns.Print("%d prices for %s · last full scan %s.", n, s.key, age and (U.Ago(age) .. " ago") or "never")
+end)
+ns.Command("scan", "runs Auctionator's Full Scan (auction house open); ARL reads it", function()
+  StartScan()
 end)

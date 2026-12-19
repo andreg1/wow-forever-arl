@@ -10,7 +10,8 @@
 --   self.shared  every character's: prices (per realm and side), the price
 --                history, quest counts learned in game, vendor prices seen at
 --                merchants, hidden deals; the Upgrades view's characters
---                (gearChars), gear scan (gearOffers) and its time (gearMeta).
+--                (gearChars), the gear from the last fast scan (gearOffers)
+--                and its time (gearMeta).
 --                All in SHARED_ONLY (Core/DB.lua).
 -- The old Darkmoon feature's learned ticket counts and the old Snipes' hidden
 -- items are copied over once.
@@ -132,6 +133,8 @@ end
 function F:OnDisable()
   ns.Buyer.Clear() -- (cancels a quote waiting for its confirm; nothing bought is undone)
   ns.Prices.Stop()
+  ns.Prices.ForgetSession()
+  ns.Scan.Stop()
   ns.Tab.SetActive(false)
   ns.ResetTimers()
 end
@@ -141,27 +144,19 @@ function F:OnOptionChanged(key)
 end
 
 function F:GetStatus()
-  local busy = ns.Prices.Busy()
-  if busy then
-    local pr = ns.Prices.progress
-    return ("Active · %s: %d / %d"):format(busy, pr.done, math.max(pr.total, pr.done))
-  end
-  if ns.GearScan.Busy() then
-    local what, done, total = ns.GearScan.Progress()
-    return ("Active · gear scan: %s %d / %d"):format(what, done, total)
+  local what, done, total = ns.Scan.Progress()
+  if what then
+    return ("Active · Auctionator's scan: %s %s"):format(what, total > 0 and (done .. " / " .. total) or "")
   end
   if ns.Buyer.Active() then
     return "Active · buying: " .. (ns.Buyer.Note() or "press Buy next")
   end
-  local s = ns.Prices.Store()
-  local n = 0
-  for _ in pairs(s.t) do
-    n = n + 1
-  end
+  local age = ns.Prices.FullAge()
+  local scan = age and ("last full scan %s ago"):format(ns.U.Ago(age)) or "no full scan yet"
   if not ns.Tab.mode then
-    return ("Active · %d prices kept · the ARL tab appears when you open the auction house"):format(n)
+    return ("Active · %s · the ARL tab appears when you open the auction house"):format(scan)
   end
-  return ("Active · %d prices, last search %s"):format(n, s.at > 0 and (ns.U.Ago(time() - s.at) .. " ago") or "never")
+  return "Active · " .. scan
 end
 
 function F:ReportDetails()
@@ -178,8 +173,10 @@ function F:ReportDetails()
   end
   local lines = {
     ("Reads: %s · tab: %s"):format(ns.Bridges.Status(), ns.Tab.mode or "not made yet"),
-    ("Prices: %d for %q, last full scan %s"):format(prices, s.key or "?",
-      s.full > 0 and (ns.U.Ago(time() - s.full) .. " ago") or "never"),
+    ("Prices: %d for %q, last full scan %s, last read %s · Auctionator's scan: %s"):format(prices, s.key or "?",
+      s.full > 0 and (ns.U.Ago(time() - s.full) .. " ago") or "never",
+      s.at > 0 and (ns.U.Ago(time() - s.at) .. " ago") or "never",
+      ns.Scan.NeedsFast() and "default" or (ns.Bridges.Auctionator.FastScan() and "fast" or "unknown")),
     ("History: %d items · learned quests: %d · hidden deals: %d"):format(history, learned,
       (function()
         local k = 0
@@ -194,13 +191,15 @@ function F:ReportDetails()
   for _ in pairs(ns.db.gearChars) do
     chars = chars + 1
   end
-  local at = ns.GearScan.At()
+  local at = ns.Scan.At()
   lines[#lines + 1] = ("Upgrades: Forever Leveling BiS %s · %d characters · %d pieces of gear, scanned %s"):format(
-    flb and ("API v" .. tostring(flb.version)) or "missing", chars, ns.GearScan.Count(),
+    flb and ("API v" .. tostring(flb.version)) or "missing", chars, ns.Scan.Count(),
     at > 0 and (ns.U.Ago(time() - at) .. " ago") or "never")
   local buy = ns.Buyer.Lines()
   if #buy > 0 then
-    lines[#lines + 1] = ("Buy list: %d lines · %s"):format(#buy, tostring(ns.Buyer.Note() or "-"))
+    local spent, left, done = ns.Buyer.Totals()
+    lines[#lines + 1] = ("Buy list (%s): %d / %d done, spent %d, at most %d left · %s"):format(
+      tostring(ns.Buyer.From()), done, #buy, spent, left, tostring(ns.Buyer.Note() or "-"))
   end
   return lines
 end

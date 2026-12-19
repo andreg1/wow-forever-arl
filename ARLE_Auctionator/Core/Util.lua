@@ -67,6 +67,7 @@ local GetItemIcon = C_Item and C_Item.GetItemIconByID or GetItemIcon
 local RequestLoad = C_Item and C_Item.RequestLoadItemDataByID
 local info = {} -- id -> { name, link, quality, icon, vendor, stack, classID, bind }
 local asked = {}
+local stubs = {} -- id -> { icon, pending } while the client doesn't have the item (one table per item, not per call)
 
 -- { name, link, quality, icon, vendor (sells to a vendor for), stack, classID, subclassID, bind } once the
 -- client has the item; asks the server and returns a stub (icon only) until then.
@@ -80,13 +81,19 @@ function U.Item(id)
     i = { name = name, link = link, quality = quality, icon = icon, vendor = vendor, stack = stack,
       classID = classID, subclassID = subclassID, bind = bind }
     info[id] = i
+    stubs[id] = nil
     return i
   end
   if RequestLoad and not asked[id] then
     asked[id] = true
     RequestLoad(id)
   end
-  return { icon = GetItemIcon and GetItemIcon(id) or 134400, pending = true }
+  local stub = stubs[id]
+  if not stub then
+    stub = { icon = GetItemIcon and GetItemIcon(id) or 134400, pending = true }
+    stubs[id] = stub
+  end
+  return stub
 end
 
 -- What a vendor pays for one: copper (0: it can't be sold), and whether ARL saw a vendor pay something else

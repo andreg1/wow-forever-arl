@@ -15,10 +15,17 @@
 -- self.shared). The feature itself (OnBind, OnEnable, OnDisable, status) is
 -- AuctionHouse.lua, the pack's last file.
 --
+-- Auctionator is a hard dependency (the user's choice 2026-12-19): every scan
+-- is Auctionator's (Core/Scan.lua presses its Full Scan button; ARL reads what
+-- comes back), its prices fill in what ARL hasn't read, and its LibAHTab holds
+-- the ARL tab. ARL's own searches are only the live ones before buying (Buy
+-- next) and Deals' Check.
+--
 -- Public surfaces only: Blizzard's C_AuctionHouse API and events; Auctionator
--- (all rights reserved) through ARLE.Bridge.Auctionator (API v1) and the
--- LibAHTab library it ships for other addons' tabs; ItemTree (all rights
--- reserved) and QuestieDB read at run time through their public functions.
+-- (all rights reserved) through ARLE.Bridge.Auctionator (API v1, its Full Scan
+-- button, its scan-mode setting read only) and the LibAHTab library it ships
+-- for other addons' tabs; ItemTree (all rights reserved) and QuestieDB read at
+-- run time through their public functions.
 local ADDON, ns = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
@@ -54,7 +61,7 @@ local F = {
   commands = {},
   description = "The ARL tab on the auction house. Currencies: Prize Tickets and Merchant's Favor, both ways. "
     .. "Deals: auctions under the vendor price, or well under their usual price, checked live before you buy, and "
-    .. "every scanned item's price history. Professions: what your crafts earn, recipes worth buying, gathering. "
+    .. "every scanned item's price history. Scans are Auctionator's: ARL reads them. Professions: what your crafts earn, recipes worth buying, gathering. "
     .. "Reputations: the cheapest Darkmoon Faire and supply camp reputation, with a plan and its hand-in order. "
     .. "Upgrades: the cheapest gear upgrades for you or any of your characters, scored by Forever Leveling BiS, "
     .. "with a budget plan bought with Buy next.",
@@ -79,8 +86,9 @@ local F = {
     { key = "hideUnlisted", type = "boolean", page = "costs", label = "Hide what nobody sells", default = true },
     { key = "ignoreLevel", type = "boolean", page = "costs", label = "Plan Faire turn-ins above my level",
       default = false, tooltip = "Tiers need levels 1, 10, 20, 30, 40." },
-    { key = "staleHours", type = "select", page = "prices", label = "An ARL price stays fresh for", default = 12,
-      values = Values({ 1, 6, 12, 24 }, "%d hours") },
+    { key = "staleHours", type = "select", page = "prices", label = "An ARL price is used before Auctionator's for",
+      default = 12, values = Values({ 1, 6, 12, 24 }, "%d hours"), tooltip = "After that, Auctionator's last price "
+      .. "is used. Buying always asks for prices from the last hour." },
     { key = "ahCut", type = "select", page = "prices", label = "The auction house's cut", default = 5,
       values = Values({ 5, 15 }, "%d%%") },
     { key = "buyMargin", type = "select", page = "prices", cmd = "margin",
@@ -129,9 +137,6 @@ local F = {
     { key = "upStrictArmor", type = "boolean", page = "upgrades", label = "Only my class's best armor type",
       default = true, tooltip = "Plate for a level 40+ warrior or paladin, mail for a level 40+ hunter or shaman. "
       .. "Cloaks, rings, necks and trinkets are always shown." },
-    { key = "upOtherScans", type = "boolean", page = "upgrades", label = "Read other addons' full scans",
-      default = true, tooltip = "Auctionator's Full Scan (or any addon's) feeds the Upgrades view too: one scan "
-      .. "for both." },
   },
 }
 ns.F, ns.ARLE, ns.Lib = F, ARLE, Lib
@@ -287,16 +292,33 @@ function ns.After(seconds, fn)
   end)
 end
 
--- fn once, `seconds` after the last call with this key.
-local pending = {}
+-- fn once, `seconds` after the last call with this key. One timer per key at a time: a call while it waits only
+-- moves its deadline (a scan's pages and item loads call these hundreds of times).
+local pending = {} -- key -> { due = GetTime(), fn }
+local function Due(key)
+  local p = pending[key]
+  if not p then
+    return
+  end
+  local left = p.due - GetTime()
+  if left > 0.01 then
+    F:After(left, function()
+      Due(key)
+    end)
+    return
+  end
+  pending[key] = nil
+  p.fn()
+end
 function ns.Debounce(key, seconds, fn)
-  local token = (pending[key] or 0) + 1
-  pending[key] = token
+  local p = pending[key]
+  if p then
+    p.due, p.fn = GetTime() + seconds, fn
+    return
+  end
+  pending[key] = { due = GetTime() + seconds, fn = fn }
   F:After(seconds, function()
-    if pending[key] == token then
-      pending[key] = nil
-      fn()
-    end
+    Due(key)
   end)
 end
 

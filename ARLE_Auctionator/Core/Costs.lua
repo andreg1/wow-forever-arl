@@ -8,7 +8,7 @@
 -- without ItemTree.
 --
 -- C.Total(id, n, pool) is what n cost: bought along the real listings when
--- Verify read them (Prices.lua), crafts in whole crafts (a recipe making 3 is
+-- a search read them (Prices.lua), crafts in whole crafts (a recipe making 3 is
 -- crafted ceil(n / 3) times), and what you hold taken from `pool` first
 -- (C.NewPool): a plan's copies share your bags, so an item you hold covers one
 -- copy, not every copy.

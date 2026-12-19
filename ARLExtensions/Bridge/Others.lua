@@ -2,7 +2,8 @@
 --   FDJ          DungeonJournal (ForeverDungeonJournal_NS: bosses, loot, quests)
 --   FLB          Forever Leveling BiS (ForeverLevelingBiS_API v2+: gains, specs,
 --                weights). Public API only: its license forbids copying its code.
---   Auctionator  Auctionator.API.v1 (prices, ages, DB update callback, searches)
+--   Auctionator  Auctionator.API.v1 (prices, ages, DB update callback, searches),
+--                its Full Scan button and its scan-mode setting (read only)
 --   EUI          EllesmereUI's plugin surfaces (quest tracker rows, bags) and character roster
 local _, ns = ...
 local ARLE = ns.ARLE
@@ -75,6 +76,41 @@ function A.SearchExact(names)
   end
   local ok, err = pcall(api.MultiSearchExact, CALLER, names)
   return ok, err
+end
+
+-- Auctionator's Full Scan button (`AuctionatorConfigFrame.ScanButton`, its
+-- "Auctionator" tab's, made the first time the auction house opens), or nil.
+-- API v1 can't start a scan: clicking this button is the player's own press,
+-- and Auctionator picks its scan mode itself (the Auction House feature hands
+-- every scan to Auctionator, the user's choice 2026-12-19).
+function A.ScanButton()
+  local f = rawget(_G, "AuctionatorConfigFrame")
+  local b = type(f) == "table" and f.ScanButton
+  if type(b) == "table" and type(b.Click) == "function" then
+    return b
+  end
+end
+
+-- Presses Auctionator's Full Scan. False when the button isn't there.
+function A.StartFullScan()
+  local b = A.ScanButton()
+  return b ~= nil and (pcall(b.Click, b)) or false
+end
+
+-- Whether Auctionator's Full Scan is its fast one (the whole auction house at
+-- once, C_AuctionHouse.ReplicateItems: every auction with its item link): its
+-- setting, read only. nil when it can't be read.
+function A.FastScan()
+  local a = _G.Auctionator
+  local c = type(a) == "table" and a.Config
+  local opts = type(c) == "table" and c.Options
+  if not (type(opts) == "table" and opts.REPLICATE_SCAN and type(c.Get) == "function") then
+    return nil
+  end
+  local ok, v = pcall(c.Get, opts.REPLICATE_SCAN)
+  if ok then
+    return v == true
+  end
 end
 
 -------------------------------------------------------------------------------

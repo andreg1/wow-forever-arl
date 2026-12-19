@@ -376,38 +376,3 @@ function PR.Gathering(lines)
   end
   return rows
 end
-
--------------------------------------------------------------------------------
--- Items each list needs priced
--------------------------------------------------------------------------------
-
-function PR.Ids(view)
-  local ids = {}
-  local function add(id)
-    if id then
-      ids[#ids + 1] = Whole(id)
-    end
-  end
-  local mine = PR.Mine()
-  for line in pairs(mine) do
-    if view == "gather" then
-      for _, g in ipairs(PR.GATHER[line] or {}) do
-        add(g[1])
-        add(g[3])
-      end
-    elseif PR.LINES[line][2] == "craft" then
-      for _, r in ipairs(PR.Recipes(line)) do
-        if (view == "crafts" and r.known) or (view == "recipes" and not r.known and r.by) then
-          add(r.out)
-          for _, re in ipairs(r.re) do
-            add(re[1])
-          end
-          for _, item in ipairs(view == "recipes" and r.by or {}) do
-            add(item)
-          end
-        end
-      end
-    end
-  end
-  return ids
-end

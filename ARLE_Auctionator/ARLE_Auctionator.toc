@@ -1,11 +1,11 @@
 ## Interface: 16001, 120105, 120107
 ## Title: ARL Extensions: Auctionator
-## Notes: The ARL tab on the auction house: currencies (Prize Tickets, Merchant's Favor), deals (under vendor price, or well under the usual price) with price history charts, professions (craft profits, recipes, gathering), reputations (the Darkmoon Faire, your supply camp), gear upgrades for your characters (scored by Forever Leveling BiS), and a Buy next button for their plans.
+## Notes: The ARL tab on the auction house: currencies (Prize Tickets, Merchant's Favor), deals (under vendor price, or well under the usual price) with price history charts, professions (craft profits, recipes, gathering), reputations (the Darkmoon Faire, your supply camp), gear upgrades for your characters (scored by Forever Leveling BiS), and a buy plan window bought with Buy next. Scans are Auctionator's.
 ## Author: aredpanda, andreg1
-## Version: 0.32.1
+## Version: 0.33.0
 ## Group: ARLExtensions
-## Dependencies: ARLExtensions
-## OptionalDeps: Auctionator, ItemTree, QuestieDB, ForeverLevelingBiS
+## Dependencies: ARLExtensions, Auctionator
+## OptionalDeps: ItemTree, QuestieDB, ForeverLevelingBiS
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: Auctionator
 ## X-ARLE-Group: Auctionator
@@ -22,7 +22,7 @@ Core\Costs.lua
 Core\Plan.lua
 Core\Buyer.lua
 Core\Gear.lua
-Core\GearScan.lua
+Core\Scan.lua
 
 Data\Darkmoon.lua
 Data\Logistics.lua
@@ -34,6 +34,7 @@ UI\Widgets.lua
 UI\List.lua
 UI\Tab.lua
 UI\Common.lua
+UI\PlanWindow.lua
 UI\RepsView.lua
 UI\CoinsView.lua
 UI\ProfessionsView.lua
