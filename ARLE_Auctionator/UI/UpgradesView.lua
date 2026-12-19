@@ -67,6 +67,8 @@ end
 -- Tooltips
 -------------------------------------------------------------------------------
 
+local PLANNED = setmetatable({}, { __mode = "k" }) -- the options in the budget plan shown (option -> true)
+
 local function OptionTip(tt, o, r)
   tt:SetHyperlink(o.link)
   tt:AddLine(" ")
@@ -90,6 +92,9 @@ local function OptionTip(tt, o, r)
   tt:AddDoubleLine("Listed", tostring(o.n or 1), 0.8, 0.8, 0.8, 1, 1, 1)
   if o.later then
     tt:AddLine(("You can wear it at level %d."):format(o.minLevel), T.BLUE[1], T.BLUE[2], T.BLUE[3])
+  end
+  if PLANNED[o] then
+    tt:AddLine("In your budget plan.", T.Accent())
   end
   tt:AddLine(InAH() and "Right-click: on the shopping list (Buy next)." or
     "Buying needs the auction house open.", 0.5, 0.5, 0.5)
@@ -492,6 +497,23 @@ local function Build(parent, standalone)
   planText:SetPoint("BOTTOMLEFT", 8, 8)
   planText:SetPoint("RIGHT", -8, 0)
   planText:SetWordWrap(false)
+  planBox:EnableMouse(true)
+  W.Tip(planBox, function(tt)
+    tt:AddLine("Budget plan", 1, 1, 1)
+    if not plan then
+      tt:AddLine("Type a budget: the plan picks at most one upgrade per slot, for the biggest total upgrade "
+        .. "within it. The slots then show what the plan buys.", T.DIM[1], T.DIM[2], T.DIM[3], true)
+      return
+    end
+    for _, o in ipairs(plan.picks) do
+      tt:AddDoubleLine(("%s%s|r %s%s|r"):format(Colored(o), o.name, T.Hex(T.GAIN), Pct(o)), U.Money(o.price),
+        1, 1, 1, 1, 1, 1)
+    end
+    tt:AddLine(" ")
+    tt:AddDoubleLine("In all", U.Money(plan.cost), 0.8, 0.8, 0.8, 1, 1, 1)
+    tt:AddLine("The slots show what the plan buys (a mark on their right edge), even where another pick gives "
+      .. "more per gold.", T.DIM[1], T.DIM[2], T.DIM[3], true)
+  end)
   ns.Script(buyPlan, "OnClick", function()
     if plan then
       BuyOptions(plan.picks, "Upgrade plan")
@@ -710,9 +732,11 @@ local function Build(parent, standalone)
     -- the budget plan
     plan = r and r.done and G.Plan(r, ns.char.upBudget) or nil
     local planned = {}
+    wipe(PLANNED)
     if plan then
       for _, o in ipairs(plan.picks) do
         planned[o.group] = o
+        PLANNED[o] = true
       end
       planText:SetText(("%d upgrade%s for %s · score %s+%.1f|r"):format(#plan.picks, #plan.picks == 1 and "" or "s",
         U.Money(plan.cost), T.Hex(T.GAIN), plan.gain))
@@ -737,15 +761,23 @@ local function Build(parent, standalone)
         worn = w and w.link
       end
       local whyCell = r and not best and WhyEmpty(r, gk) or (not r and "..." or nil)
-      cell.Paint(best, worn, whyCell, gk == sel, planned[gk] ~= nil, r)
+      -- (with a budget plan, a slot shows what the plan buys there, which can be a bigger upgrade than the pick
+      -- that gives the most per gold)
+      cell.Paint(planned[gk] or best, worn, whyCell, gk == sel, planned[gk] ~= nil, r)
     end
 
     -- the slot's options
     local g = r and r.groups[sel]
     local rows = {}
     if g then
+      if planned[sel] then -- (the plan's pick first)
+        local o = planned[sel]
+        rows[1] = { id = o.id, name = o.name, opt = o, plan = true }
+      end
       for _, o in ipairs(g.options) do
-        rows[#rows + 1] = { id = o.id, name = o.name, opt = o, plan = planned[sel] == o and true or nil }
+        if o ~= planned[sel] then
+          rows[#rows + 1] = { id = o.id, name = o.name, opt = o }
+        end
       end
     end
     if chosen and not (g and chosen.group == sel) then
@@ -754,7 +786,7 @@ local function Build(parent, standalone)
     sideTitle:SetText(G.GROUP[sel].label)
     sideSub:SetText(g and (#g.options .. " option" .. (#g.options == 1 and "" or "s")) or "")
     list.SetRows(rows, r and "Nothing here is an upgrade." or "Working...")
-    local pick = chosen or (g and g.best)
+    local pick = chosen or planned[sel] or (g and g.best)
     if pick then
       pickText:SetText(("%s%s|r %s%s|r %s"):format(Colored(pick), pick.name, T.Hex(T.GAIN), Pct(pick),
         U.Money(pick.price)))
