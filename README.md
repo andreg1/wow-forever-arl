@@ -10,6 +10,8 @@ Copy every folder of this repo (`ARLExtensions` and the `ARLE_*` packs) into `Wo
 
 **Themes** (Settings, or `/arl theme`): ARL (the default: Forever Leveling BiS's Modern look; its UI look, widgets and art are used with the permission of its author, Thunder) or Blizzard's own windows.
 
+**Minimap button** (Settings, or `/arl minimap`): ARL's icon on the minimap. Left-click opens `/arl`, right-click the report window; hold any mouse button on it to move it round the minimap; Shift+click hides it until Settings brings it back.
+
 **Docking** (Settings, or `/arl dock` / `/arl undock`): ARL's on-screen widgets (Layer Bridge, GPH Tracker, Dungeon Helper, the reminders, Tier 0.5 ...) dock into one column that looks like one window. Drop a widget's title near another's edge to dock it, drag a docked title to take it out, Shift+drag to move the whole column; drawers and detail boxes open beside it.
 
 ## Features

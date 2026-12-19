@@ -89,6 +89,21 @@ local settings = {
       end,
     },
     {
+      key = "minimapButton",
+      type = "boolean",
+      label = "Minimap button",
+      tooltip = "ARL's icon on the minimap's edge. Left-click opens this window, right-click the report window; "
+        .. "hold any mouse button on it to move it round the minimap. Shift+click hides it until you turn this "
+        .. "back on (or type /arl minimap).",
+      default = true,
+      get = function()
+        return not ARLE.db.minimapHide
+      end,
+      set = function(value)
+        ARLE:SetMinimapButton(value)
+      end,
+    },
+    {
       key = "loginMessage",
       type = "boolean",
       label = "Show a message in chat at login",
