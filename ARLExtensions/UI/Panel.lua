@@ -10,6 +10,9 @@ local Kit = ARLE.UI.Kit
 local L = ARLE.Lib
 
 local WIDTH, HEIGHT = 680, 470
+local PAD = 12                         -- the panes' distance from the window's sides
+local GAP = 10                         -- between the list and the details
+local FOOT = 42                        -- under the panes: the hint and Reload UI
 local LIST_W = 240
 local DETAILS_W = WIDTH - LIST_W - 60 -- scroll child width until laid out
 local PANE_H = 260                     -- custom panes (Officer Tools)
@@ -379,11 +382,8 @@ local function Field(index)
 
   f.label = Text(f, "GameFontHighlight")
 
-  f.edit = CreateFrame("EditBox", "ARLEFieldEdit" .. index, f, "InputBoxTemplate")
-  f.edit:SetSize(160, 22)
+  f.edit = Kit.EditBox(f, 160, "ARLEFieldEdit" .. index)
   f.edit:SetPoint("RIGHT", -6, 0)
-  f.edit:SetAutoFocus(false)
-  Skin:EditBox(f.edit)
   f.edit:SetScript("OnEnterPressed", f.edit.ClearFocus)
   f.edit:SetScript("OnEscapePressed", function(self)
     self.cancel = true
@@ -1206,8 +1206,8 @@ function ARLE:CreatePanel()
 
   local top = main.stock and -32 or (main.arl and -(Skin.TITLE_H + 8)) or -42
   local listPane = CreateFrame("Frame", nil, main)
-  listPane:SetPoint("TOPLEFT", 12, top)
-  listPane:SetPoint("BOTTOMLEFT", 12, 42)
+  listPane:SetPoint("TOPLEFT", PAD, top)
+  listPane:SetPoint("BOTTOMLEFT", PAD, FOOT)
   listPane:SetWidth(LIST_W)
   Skin:Panel(listPane)
 
@@ -1245,8 +1245,8 @@ function ARLE:CreatePanel()
 
   details = CreateFrame("Frame", nil, main)
   main.details = details
-  details:SetPoint("TOPLEFT", listPane, "TOPRIGHT", 10, 0)
-  details:SetPoint("BOTTOMRIGHT", -12, 42)
+  details:SetPoint("TOPLEFT", listPane, "TOPRIGHT", GAP, 0)
+  details:SetPoint("BOTTOMRIGHT", -PAD, FOOT)
   Skin:Panel(details)
 
   details.toggle = Button(details, "Disable", 90)
@@ -1347,11 +1347,11 @@ function ARLE:CreatePanel()
   main.lock = lock
 
   local reload = Button(main, "Reload UI", 100)
-  reload:SetPoint("BOTTOMRIGHT", -14, 12)
+  reload:SetPoint("BOTTOMRIGHT", -PAD, (FOOT - 22) / 2) -- (centred under the panes)
   reload:SetScript("OnClick", ReloadUI)
 
   local hint = Text(main, "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMLEFT", 16, 18)
+  hint:SetPoint("LEFT", main, "BOTTOMLEFT", PAD + 4, FOOT / 2)
   hint:SetPoint("RIGHT", reload, "LEFT", -8, 0)
   hint:SetText("Theme: " .. Skin:ThemeLabel() .. "  ·  /arl help")
 

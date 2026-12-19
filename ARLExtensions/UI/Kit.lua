@@ -32,11 +32,13 @@ function Kit.Button(parent, label, width)
   return button
 end
 
+-- A button Kit.CARD.button tall. ARL: the same small white text as every
+-- ARL button (Skin:Button); Blizzard: the template's gold, made small.
 function Kit.SmallButton(parent, label, width)
   local b = Kit.Button(parent, label, width)
-  b:SetHeight(16)
+  b:SetHeight(Kit.CARD.button)
   local fs = b:GetFontString()
-  if fs and GameFontNormalSmall then
+  if fs and GameFontNormalSmall and not Skin:IsOwn() then
     fs:SetFontObject(GameFontNormalSmall)
   end
   return b
@@ -238,7 +240,11 @@ end
 -- combat (move.secure = true defers its moves; call Fit through Secure:Run).
 -------------------------------------------------------------------------------
 
-Kit.CARD = { width = 280, pad = 8, icon = 32, edge = 3, button = 16 }
+-- width, padding, icon, accent edge and button height; the gaps under the
+-- text (before the sub line), under the sub line (before the note), between
+-- the lines and the buttons, and between two buttons.
+Kit.CARD = { width = 280, pad = 8, icon = 32, edge = 3, button = 16, subGap = 3, noteGap = 2, buttonsGap = 6,
+  buttonGap = 4 }
 
 function Kit.Card(def, spec)
   spec = spec or {}
@@ -272,12 +278,12 @@ function Kit.Card(def, spec)
   f.text:SetWordWrap(true)
 
   f.sub = Kit.Text(f, "GameFontNormalSmall")
-  f.sub:SetPoint("TOPLEFT", f.text, "BOTTOMLEFT", 0, -3)
+  f.sub:SetPoint("TOPLEFT", f.text, "BOTTOMLEFT", 0, -C.subGap)
   f.sub:SetPoint("RIGHT", -C.pad, 0)
   f.sub:SetWordWrap(true)
 
   f.note = Kit.Text(f, "GameFontDisableSmall")
-  f.note:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -2)
+  f.note:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -C.noteGap)
   f.note:SetPoint("RIGHT", -C.pad, 0)
   f.note:SetWordWrap(true)
 
@@ -296,7 +302,7 @@ function Kit.Card(def, spec)
     local b = Kit.SmallButton(self, label, width)
     local prev = self.buttons[#self.buttons]
     if prev then
-      b:SetPoint("RIGHT", prev, "LEFT", -4, 0)
+      b:SetPoint("RIGHT", prev, "LEFT", -C.buttonGap, 0)
     else
       b:SetPoint("BOTTOMRIGHT", -C.pad, C.pad)
     end
@@ -315,10 +321,10 @@ function Kit.Card(def, spec)
     local h = C.pad + H(self.text)
     local sub, note = H(self.sub), H(self.note)
     if sub > 0 then
-      h = h + 3 + sub
+      h = h + C.subGap + sub
     end
     if note > 0 then
-      h = h + 2 + note
+      h = h + C.noteGap + note
     end
     h = h + self.extra
     local anyButton = false
@@ -326,7 +332,7 @@ function Kit.Card(def, spec)
       anyButton = anyButton or b:IsShown()
     end
     if anyButton then
-      h = h + 6 + C.button
+      h = h + C.buttonsGap + C.button
     end
     h = h + C.pad
     if self.icon and self.icon:IsShown() then

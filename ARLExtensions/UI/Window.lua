@@ -1,6 +1,7 @@
 -- ARLE.UI.Window: floating, tooltip-style windows for features (Dungeon
--- Helper look): the theme's panel, a slim title bar with a close button,
--- dragging, and a remembered position.
+-- Helper look): the theme's panel, a slim title bar with a close button
+-- (ARL: darker, with the title in softened gold, like the /arl window's
+-- band), dragging, and a remembered position.
 --
 --   local w = ARLE.UI.Window:New({
 --     name = "ARLEQuestSearchFrame", title = "Quest Search", width = 420, height = 380,
@@ -50,6 +51,13 @@ function Window:New(spec)
 
   local inset = Skin.EDGE -- (inside the frame's border)
   local top = inset + 1
+  if Skin:IsOwn() then
+    local band = f:CreateTexture(nil, "BORDER")
+    band:SetPoint("TOPLEFT", inset, -inset)
+    band:SetPoint("TOPRIGHT", -inset, -inset)
+    band:SetHeight(self.HEADER_H - inset)
+    band:SetColorTexture(0, 0, 0, 0.35)
+  end
   f.titleBar = CreateFrame("Frame", nil, f)
   f.titleBar:SetPoint("TOPLEFT", inset + 3, -top)
   f.titleBar:SetPoint("TOPRIGHT", -(inset + 3), -top)
@@ -63,6 +71,9 @@ function Window:New(spec)
   f.title:SetPoint("LEFT", 4, 0)
   f.title:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
   f.title:SetWordWrap(false)
+  if Skin:TitleColor() then
+    f.title:SetTextColor(Skin:TitleColor())
+  end
   f.title:SetText(spec.title or "")
   function f:SetTitle(text)
     self.title:SetText(text or "")
