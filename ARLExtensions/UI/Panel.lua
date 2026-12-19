@@ -10,13 +10,13 @@ local Kit = ARLE.UI.Kit
 local L = ARLE.Lib
 
 local WIDTH, HEIGHT = 680, 470
-local PAD = 12                         -- the panes' distance from the window's sides
+local PAD = 14                         -- the panes' distance from the window's sides
 local GAP = 10                         -- between the list and the details
 local FOOT = 42                        -- under the panes: the hint and Reload UI
 local LIST_W = 240
 local DETAILS_W = WIDTH - LIST_W - 60 -- scroll child width until laid out
 local PANE_H = 260                     -- custom panes (Officer Tools)
-local GROUP_H, ROW_H, CHILD_H = 24, 26, 22
+local GROUP_H, ROW_H, CHILD_H = 24, 25, 22 -- (rows as Leveling BiS's slot rows)
 
 local STATE_COLOR = {
   active = { 0.45, 0.9, 0.5 },

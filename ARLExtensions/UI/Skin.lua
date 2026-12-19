@@ -37,7 +37,7 @@ local ARL = {
   window = { 0.059, 0.067, 0.082, 0.95 }, -- windows, popups (with the border)
   box = Same({ 0.082, 0.094, 0.118, 1 }), -- panes inside a window
   surface = Same(SURFACE),                -- buttons
-  field = Same(SURFACE),                  -- text boxes, dropdowns
+  field = Same(SURFACE),                  -- text boxes (dropdowns add the border: Skin:Dropdown)
   border = { 0.2, 0.22, 0.26, 1 },        -- the edge of what floats
   dim = { 0.6, 0.63, 0.68 },              -- labels that aren't selected
   gold = { 1, 0.82, 0 },
@@ -347,7 +347,9 @@ function Skin:CloseButton(parent, onClick)
   b:SetSize(size, size)
   local inset = (self.TITLE_H - size) / 2 -- (centred in the title band)
   b:SetPoint("TOPRIGHT", -inset, -inset)
-  Flat(b, ARL.surface)
+  -- (Leveling BiS's, as seen in game: a pane-dark square in a button-grey
+  -- 1px frame)
+  Flat(b, { ARL.box[1], ARL.box[2], ARL.box[3], 1, edge = ARL.surface })
   Hover(b)
   local lines = {}
   for i, angle in ipairs({ 45, -45 }) do
@@ -434,11 +436,12 @@ function Skin:ScrollBar(scrollFrame)
   end
 end
 
--- ARL dropdowns are flat buttons (Panel.lua); their face is a field.
+-- ARL dropdowns are flat buttons (Panel.lua); their face is a field in the
+-- 1px border, as Leveling BiS's selectors.
 function Skin:Dropdown(dropdown)
   if self:IsOwn() and dropdown.arlBg then
     Fill(dropdown.arlBg, ARL.field)
-    dropdown.arlRest = ARL.field.edge
+    dropdown.arlRest = ARL.border
     RestEdges(dropdown)
   end
 end
