@@ -15,6 +15,12 @@
 -- bigger stack only when it costs no more than the need at the cap), never
 -- your own auctions or your other characters', never past your gold.
 --
+-- A piece of gear from the Upgrades view is one variant (`variant`: item,
+-- random suffix, bonus IDs; Gear.VariantKey): its auction is searched by the
+-- item keys browse results showed for the item (GearScan.NextKey; a browse by
+-- name finds them when none were seen), and only auctions of that variant
+-- count.
+--
 -- A deal's line also says what each one is worth (`value`: what a vendor
 -- pays, or the resale after the cut): every offer and every quote must still
 -- earn on it, or it's dropped. The quote is the game's price for the
@@ -34,7 +40,7 @@ local MAX_FAILS = 3
 
 local AH = C_AuctionHouse
 
-local lines = {} -- { id, need, cap, value, bought, spent, skip, fails, from }
+local lines = {} -- { id, need, cap, value, bought, spent, skip, fails, from, variant, name }
 local step = "idle" -- idle / search / ready / quote / confirm / buying
 local cur, offer
 local sent = { at = 0, tries = 0 }
@@ -42,6 +48,10 @@ local note
 
 local function Changed()
   ns.Fire("BUYER")
+end
+
+local function LineName(l)
+  return l.name or U.ItemName(l.id)
 end
 
 local function Line()
@@ -83,7 +93,8 @@ end
 -------------------------------------------------------------------------------
 
 -- Replaces the list with `wants` = { [id] = { qty, unit, hard, value } } from `from` (a plan's name): `hard` =
--- the unit price is the cap itself (no margin); `value` = what one is worth (an offer must earn on it).
+-- the unit price is the cap itself (no margin); `value` = what one is worth (an offer must earn on it). Gear:
+-- keyed by anything, with `id` (the item), `variant` and `name` (the variant's name, for the notes).
 -- Refused while a purchase is being answered.
 function B.Load(from, wants)
   if step == "buying" or step == "quote" then
@@ -98,13 +109,16 @@ function B.Load(from, wants)
         cap = math.min(cap, math.ceil(w.value) - 1)
       end
       if cap > 0 then
-        lines[#lines + 1] = { id = id, need = w.qty, cap = cap, value = w.value, bought = 0, spent = 0, fails = 0,
-          from = from }
+        lines[#lines + 1] = { id = w.id or id, need = w.qty, cap = cap, value = w.value, bought = 0, spent = 0,
+          fails = 0, from = from, variant = w.variant, name = w.name }
       end
     end
   end
   table.sort(lines, function(a, b)
-    return a.id < b.id
+    if a.id ~= b.id then
+      return a.id < b.id
+    end
+    return tostring(a.variant) < tostring(b.variant)
   end)
   step, cur, offer, note = "idle", nil, nil, nil
   B.Pump()
@@ -126,9 +140,10 @@ end
 -------------------------------------------------------------------------------
 
 local pump
+local Answered
 
 local function Search(l)
-  if P.Busy() then
+  if P.Busy() or ns.GearScan.Busy() then
     return -- (ARL's own scan answers first)
   end
   local okReady, ready = pcall(AH.IsThrottledMessageSystemReady)
@@ -137,7 +152,23 @@ local function Search(l)
   end
   local sorts = Enum and Enum.AuctionHouseSortOrder and { { sortOrder = Enum.AuctionHouseSortOrder.Price,
     reverseSort = false } } or {}
-  if pcall(AH.SendSearchQuery, P.Key(l.id), sorts, true) then
+  local key = P.Key(l.id)
+  if l.variant then
+    -- gear: each item key browse results showed for it, then a browse by name for more, then it's gone
+    key = ns.GearScan.NextKey(l)
+    if not key then
+      if not l.browsed and ns.GearScan.Browse(l.id) then
+        l.browsed = true
+        step, cur, offer = "browse", l, nil
+        sent.at = GetTime()
+      elseif l.browsed then
+        cur = l
+        Answered(nil)
+      end
+      return
+    end
+  end
+  if pcall(AH.SendSearchQuery, key, sorts, true) then
     step, cur, offer = "search", l, nil
     sent.at, sent.tries = GetTime(), sent.tries + 1
   end
@@ -179,6 +210,9 @@ local function ItemOffer(l, key)
     local okR, r = pcall(AH.GetItemSearchResultInfo, key, i)
     -- (an auction with no buyout is bid only: a bid isn't a purchase, it's never placed)
     local buyout = okR and type(r) == "table" and U.Plain(r.buyoutAmount)
+    if buyout and l.variant and ns.Gear.VariantKey(U.Plain(r.itemLink)) ~= l.variant then
+      buyout = nil -- (another variant of the item: other stats)
+    end
     if buyout and buyout > 0 and not P.Owned(r) then
       local qty = U.Plain(r.quantity) or 1
       local unit = buyout / qty
@@ -194,15 +228,15 @@ local function ItemOffer(l, key)
   return best
 end
 
-local function Answered(o)
+function Answered(o)
   local l = cur
   sent.tries = 0
   if o then
     offer, step = o, "ready"
-    note = ("%dx %s for %s"):format(o.qty, U.ItemName(l.id), U.Money(o.total))
+    note = ("%dx %s for %s"):format(o.qty, LineName(l), U.Money(o.total))
   else
     l.skip = "gone"
-    note = ("%s: nothing at or under %s"):format(U.ItemName(l.id), U.Money(l.cap))
+    note = ("%s: nothing at or under %s"):format(LineName(l), U.Money(l.cap))
     step, cur, offer = "idle", nil, nil
   end
   Changed()
@@ -216,7 +250,20 @@ end)
 
 ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(_, key)
   if step == "search" and cur and type(key) == "table" and key.itemID == cur.id then
-    Answered(ItemOffer(cur, key))
+    local o = ItemOffer(cur, key)
+    if not o and cur.variant then
+      -- (not under this key: the pump tries the item's next key, then a browse)
+      step, cur, offer, sent.tries = "idle", nil, nil, 0
+      return
+    end
+    Answered(o)
+  end
+end)
+
+-- A browse for a gear line came back: its item keys are known now (GearScan read them), search them.
+ns.On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
+  if step == "browse" and cur and ns.GearScan.HasKeys(cur) then
+    step, cur = "idle", nil
   end
 end)
 
@@ -228,7 +275,7 @@ local function Bought(qty, total)
   local l = cur
   if l then
     l.bought, l.spent = l.bought + qty, l.spent + total
-    note = ("bought %dx %s for %s"):format(qty, U.ItemName(l.id), U.Money(total))
+    note = ("bought %dx %s for %s"):format(qty, LineName(l), U.Money(total))
   end
   step, cur, offer = "idle", nil, nil
   Changed()
@@ -242,7 +289,7 @@ local function Failed(why)
     if l.fails >= MAX_FAILS then
       l.skip = "failed"
     end
-    note = ("%s: %s"):format(U.ItemName(l.id), why or "the purchase failed")
+    note = ("%s: %s"):format(LineName(l), why or "the purchase failed")
   end
   step, cur, offer = "idle", nil, nil
   Changed()
@@ -272,7 +319,7 @@ function B.Press()
     local okQ, left = pcall(AH.GetQuoteDurationRemaining)
     if okQ and type(left) == "number" and left < 2 then
       pcall(AH.CancelCommoditiesPurchase)
-      note = ("%s: the quote ran out, asking again"):format(U.ItemName(cur.id))
+      note = ("%s: the quote ran out, asking again"):format(LineName(cur))
       step, offer = "idle", nil
       Changed()
       B.Pump()
@@ -301,7 +348,7 @@ ns.On("COMMODITY_PRICE_UPDATED", function(_, unit, total)
     or total > GetMoney() or (cur.value and cur.value * offer.qty <= total)
   if bad then
     pcall(AH.CancelCommoditiesPurchase)
-    note = cur and unit and ("%s went up to %s"):format(U.ItemName(cur.id), U.Money(unit)) or nil
+    note = cur and unit and ("%s went up to %s"):format(LineName(cur), U.Money(unit)) or nil
     step, offer = "idle", nil
     Changed()
     B.Pump()
@@ -309,7 +356,7 @@ ns.On("COMMODITY_PRICE_UPDATED", function(_, unit, total)
   end
   offer.total, offer.unit = total, unit
   step, sent.at = "confirm", GetTime()
-  note = ("confirm %dx %s for %s"):format(offer.qty, U.ItemName(cur.id), U.Money(total))
+  note = ("confirm %dx %s for %s"):format(offer.qty, LineName(cur), U.Money(total))
   Changed()
 end)
 
@@ -365,6 +412,8 @@ pump = ns.Pump(0.25, function()
       return false
     end
     Search(l)
+  elseif step == "browse" and now - sent.at > SEARCH_WAIT then
+    step, cur = "idle", nil
   elseif step == "search" and now - sent.at > SEARCH_WAIT then
     if sent.tries >= SEARCH_TRIES then
       cur.skip, sent.tries = "no answer", 0
@@ -397,7 +446,7 @@ end)
 function B.Explain(tt)
   local spent, left = 0, 0
   for _, l in ipairs(lines) do
-    local name = U.ItemName(l.id)
+    local name = LineName(l)
     local state = l.skip and ("|cffff8080" .. l.skip .. "|r") or (l.bought >= l.need and "|cff40ff40done|r")
       or ("up to " .. U.Money(l.cap) .. " each")
     tt:AddDoubleLine(("%d/%d %s"):format(l.bought, l.need, name), state, 1, 1, 1, 1, 1, 1)
