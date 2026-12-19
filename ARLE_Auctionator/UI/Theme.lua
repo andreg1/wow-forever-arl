@@ -9,7 +9,6 @@ local _, ns = ...
 local T = {}
 ns.Theme = T
 local ARL = ns.ARLE.Skin.ARL
-ns.ARLE.Skin:UsePalette() -- the theme's palette (ARL or FF VII) before it's read
 
 T.GOLD = { 1, 0.82, 0 }
 T.TITLE = { 0.91, 0.77, 0.35 }
@@ -87,14 +86,7 @@ function T.Fonts()
       local file, size, flags = src:GetFont()
       local shift = key == "Large" and 0 or key == "Tiny" and -2 or -1
       if file and size then
-        -- (FF VII themes: their Reactor7 font, with its hard shadow)
-        local sz = math.max(8, size + shift)
-        if ns.ARLE.Skin:SetPaletteFont(f, sz, flags) then
-          f:SetShadowColor(0, 0, 0, 1)
-          f:SetShadowOffset(ARL.shadow or 1, -(ARL.shadow or 1))
-        else
-          f:SetFont(file, sz, flags)
-        end
+        f:SetFont(file, math.max(8, size + shift), flags)
       end
     end
   end

@@ -6,10 +6,6 @@ local Skin = ARLE.Skin
 
 local THEMES = {
   { value = "arl", label = "ARL (default)" },
-  { value = "ff7", label = "FF VII" },
-  { value = "auto", label = "Automatic (match my UI)" },
-  { value = "ellesmere", label = "EllesmereUI" },
-  { value = "elvui", label = "ElvUI" },
   { value = "blizzard", label = "Blizzard" },
 }
 
@@ -35,7 +31,7 @@ local settings = {
       type = "select",
       label = "Theme",
       tooltip = "How this window and the module windows look. ARL: flat and dark, in the style of Forever Leveling BiS. "
-        .. "FF VII: Final Fantasy VII's blue menus, its font and pointing glove, with your class colour in the materia. Automatic matches ElvUI or EllesmereUI when you run them. Applies after a reload.",
+        .. "Blizzard: the game's own windows and buttons. Applies after a reload.",
       values = THEMES,
       default = "arl",
       get = function()
@@ -49,8 +45,7 @@ local settings = {
       key = "accent",
       type = "select",
       label = "Accent colour (ARL theme)",
-      tooltip = "The colour of selections, switches and headers in the ARL theme (FF VII keeps its cyan). "
-        .. "Applies after a reload.",
+      tooltip = "The colour of selections, switches and headers in the ARL theme. Applies after a reload.",
       values = {
         { value = "gold", label = "Gold" },
         { value = "class", label = "My class colour" },
@@ -61,28 +56,6 @@ local settings = {
       end,
       set = function(value)
         ARLE.db.accent = value
-      end,
-    },
-    {
-      key = "ff7Sounds",
-      type = "boolean",
-      label = "FF VII menu sounds",
-      tooltip = "With the FF VII theme: a tick when your mouse moves to another button or row, a chime when you click, "
-        .. "a blip when you close a window or switch something off. They follow the game's sound effects volume. "
-        .. "The speaker at the top of this window turns them on and off too.",
-      default = true,
-      get = function()
-        return ARLE.db.ff7Sounds ~= false
-      end,
-      set = function(value)
-        ARLE.db.ff7Sounds = value and true or false
-        local main = _G.ARLExtensionsFrame
-        if main and main.soundToggle then
-          main.soundToggle.Paint()
-        end
-      end,
-      hidden = function()
-        return not Skin:HasSounds() -- (FF VII only)
       end,
     },
     {
@@ -156,7 +129,7 @@ function settings:GetStatus()
   if Skin.requested and want ~= Skin.requested then
     return "|cffffb84dTheme changes to " .. Label(want) .. " after you reload the UI.|r"
   end
-  return "Theme: " .. Label(want) .. (want == "auto" and (" (" .. Skin:ThemeLabel() .. ")") or "")
+  return "Theme: " .. Label(want)
 end
 
 ARLE:RegisterModule(settings)

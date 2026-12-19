@@ -45,6 +45,8 @@ end
 local Text, Check, Button = Kit.Text, Kit.Check, Kit.Button
 
 local WARN_ICON = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew"
+local ICON = "Interface\\Icons\\INV_Misc_Gear_01" -- (the toc's IconTexture)
+local TITLE_ICON = 20
 local NOTICE_H = 44
 
 -- A small warning icon with a tooltip (a setting, row or page that needs an
@@ -102,17 +104,13 @@ local function GroupHeader(index)
   return h
 end
 
-local function ModuleRow(index)
-  local row = moduleRows[index]
-  if row then
-    return row
-  end
-  row = CreateFrame("Button", nil, listChild)
-  row:SetHeight(ROW_H)
-
+-- A list row's marks: a faint white while the mouse is on it; selected, a
+-- faint accent fill and (ARL) a 2px accent bar on its left, as Leveling
+-- BiS's lists.
+local function RowMarks(row)
   row.hl = row:CreateTexture(nil, "BACKGROUND")
   row.hl:SetAllPoints()
-  row.hl:SetColorTexture(1, 1, 1, 0.06)
+  row.hl:SetColorTexture(1, 1, 1, Skin.HOVER)
   row.hl:Hide()
   row.selBar = row:CreateTexture(nil, "BACKGROUND", nil, 2)
   row.selBar:SetPoint("TOPLEFT")
@@ -122,15 +120,33 @@ local function ModuleRow(index)
   row.sel = row:CreateTexture(nil, "BACKGROUND", nil, 1)
   row.sel:SetAllPoints()
   row.sel:Hide()
+  row:SetScript("OnEnter", function(self)
+    self.hl:Show()
+  end)
+  row:SetScript("OnLeave", function(self)
+    self.hl:Hide()
+  end)
+end
 
-  -- FF VII: the glove points at the chosen row, left of its switch.
-  row.hand = Skin:Pointer(row)
-  if row.hand then
-    row.hand:SetPoint("LEFT", 0, 0)
-    row.hand:Hide()
+local function MarkSelected(row, on, ar, ag, ab)
+  local arl = Skin:IsOwn()
+  row.sel:SetColorTexture(ar, ag, ab, arl and 0.1 or 0.18)
+  row.sel:SetShown(on)
+  row.selBar:SetColorTexture(ar, ag, ab, 1)
+  row.selBar:SetShown(on and arl)
+end
+
+local function ModuleRow(index)
+  local row = moduleRows[index]
+  if row then
+    return row
   end
+  row = CreateFrame("Button", nil, listChild)
+  row:SetHeight(ROW_H)
+  RowMarks(row)
+
   row.check = Check(row, "ARLEListCheck" .. index)
-  row.check:SetPoint("LEFT", row.hand and 24 or 8, 0)
+  row.check:SetPoint("LEFT", 8, 0)
   row.check:SetScript("OnClick", function(self)
     ARLE:SetModuleEnabled(self:GetParent().moduleId, self:GetChecked() and true or false)
   end)
@@ -148,18 +164,10 @@ local function ModuleRow(index)
   row.title:SetPoint("RIGHT", row.dot, "LEFT", -6, 0)
   row.title:SetWordWrap(false)
 
-  row:SetScript("OnEnter", function(self)
-    self.hl:Show()
-  end)
-  row:SetScript("OnLeave", function(self)
-    self.hl:Hide()
-  end)
   row:SetScript("OnClick", function(self)
     selected, selectedPage = self.moduleId, nil
-    Skin:Sound("Select")
     ARLE:RefreshUI()
   end)
-  Skin:SoundTarget(row)
   moduleRows[index] = row
   return row
 end
@@ -173,18 +181,7 @@ local function ChildRow(index)
   end
   row = CreateFrame("Button", nil, listChild)
   row:SetHeight(CHILD_H)
-  row.hl = row:CreateTexture(nil, "BACKGROUND")
-  row.hl:SetAllPoints()
-  row.hl:SetColorTexture(1, 1, 1, 0.06)
-  row.hl:Hide()
-  row.selBar = row:CreateTexture(nil, "BACKGROUND", nil, 2)
-  row.selBar:SetPoint("TOPLEFT")
-  row.selBar:SetPoint("BOTTOMLEFT")
-  row.selBar:SetWidth(2)
-  row.selBar:Hide()
-  row.sel = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-  row.sel:SetAllPoints()
-  row.sel:Hide()
+  RowMarks(row)
   row.branch = row:CreateTexture(nil, "ARTWORK") -- the tree line
   row.branch:SetWidth(1)
   row.branch:SetPoint("TOPLEFT", 20, 0)
@@ -192,26 +189,13 @@ local function ChildRow(index)
   row.tick = row:CreateTexture(nil, "ARTWORK")
   row.tick:SetSize(8, 1)
   row.tick:SetPoint("LEFT", 20, 0)
-  row.hand = Skin:Pointer(row) -- FF VII: over the branch's tick
-  if row.hand then
-    row.hand:SetPoint("RIGHT", row, "LEFT", 34, 0)
-    row.hand:Hide()
-  end
   row.title = Text(row, "GameFontHighlightSmall")
   row.title:SetPoint("LEFT", 34, 0)
   row.title:SetPoint("RIGHT", -22, 0)
   row.title:SetWordWrap(false)
   row.warn = WarnIcon(row, 12)
   row.warn:SetPoint("RIGHT", -6, 0)
-  row:SetScript("OnEnter", function(self)
-    self.hl:Show()
-  end)
-  row:SetScript("OnLeave", function(self)
-    self.hl:Hide()
-  end)
-  Skin:SoundTarget(row)
   row:SetScript("OnClick", function(self)
-    Skin:Sound("Select")
     selected, selectedPage = self.owner, self.page
     ARLE:RefreshUI()
   end)
@@ -317,22 +301,9 @@ local function RefreshList(groups)
       end
       row.dot:SetVertexColor(StateColor(info.state))
       local isSel = info.id == selected and not selectedPage
-      row.sel:SetColorTexture(ar, ag, ab, 0.18)
-      row.sel:SetShown(isSel)
-      if row.hand then
-        -- FF VII: only the glove marks it; the text stays white.
-        row.hand:SetShown(isSel)
-        row.sel:Hide()
-        row.selBar:Hide()
-      elseif arl then
-        -- ARL: a faint accent fill and a 2px accent bar; the selected title
-        -- in the accent.
-        row.sel:SetColorTexture(ar, ag, ab, 0.1)
-        row.selBar:SetColorTexture(ar, ag, ab, 1)
-        row.selBar:SetShown(isSel)
-        if info.id == selected and info.enabled then
-          row.title:SetTextColor(ar, ag, ab)
-        end
+      MarkSelected(row, isSel, ar, ag, ab)
+      if arl and info.id == selected and info.enabled then
+        row.title:SetTextColor(ar, ag, ab) -- (ARL: the selected title in the accent)
       end
       row:Show()
       y = y + ROW_H
@@ -356,7 +327,7 @@ local function RefreshList(groups)
         local on = selectedPage == page.key
         if not info.enabled then
           child.title:SetTextColor(0.55, 0.55, 0.55)
-        elseif on and arl and not child.hand then
+        elseif on and arl then
           child.title:SetTextColor(ar, ag, ab)
         else
           child.title:SetTextColor(0.85, 0.85, 0.85)
@@ -366,16 +337,7 @@ local function RefreshList(groups)
         child.branch:SetPoint("TOPLEFT", 20, 0)
         child.branch:SetPoint(i == #pages and "LEFT" or "BOTTOMLEFT", 20, 0) -- the last one ends in an L
         child.tick:SetColorTexture(1, 1, 1, 0.18)
-        child.sel:SetColorTexture(ar, ag, ab, arl and 0.1 or 0.18)
-        child.sel:SetShown(on)
-        child.selBar:SetColorTexture(ar, ag, ab, 1)
-        child.selBar:SetShown(on and arl)
-        if child.hand then
-          child.hand:SetShown(on)
-          child.tick:SetShown(not on)
-          child.sel:Hide()
-          child.selBar:Hide()
-        end
+        MarkSelected(child, on, ar, ag, ab)
         child:Show()
         y = y + CHILD_H
       end
@@ -1215,27 +1177,25 @@ function ARLE:CreatePanel()
   main:SetScript("OnDragStop", main.StopMovingOrSizing)
   main:SetClampedToScreen(true)
   main:SetScript("OnShow", function()
-    Skin:Sound("Select") -- FF VII: the menu opens
     ARLE:RefreshUI()
   end)
-  main:SetScript("OnHide", function()
-    Skin:Sound("Back") -- and closes (Escape too)
-  end)
 
-  local title = Text(main.titleBox or main, main.arl and "GameFontNormal" or "GameFontNormalLarge")
+  local title = Text(main, "GameFontNormalLarge")
   if main.arl then
-    title:SetPoint("LEFT", main, "TOPLEFT", main.titleX or 12, -Skin.TITLE_H / 2 - 1) -- in the title band
-    if Skin:TitleColor() then
-      title:SetTextColor(Skin:TitleColor())
-    end
+    -- In the title band, as Leveling BiS's: the addon's icon 10 px in, the
+    -- title 7 px after it, in the softened gold.
+    local mid = -(Skin.EDGE + Skin.TITLE_H / 2)
+    local icon = main:CreateTexture(nil, "OVERLAY")
+    icon:SetSize(TITLE_ICON, TITLE_ICON)
+    icon:SetPoint("LEFT", main, "TOPLEFT", Skin.EDGE + 10, mid)
+    icon:SetTexture(ICON)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    title:SetPoint("LEFT", icon, "RIGHT", 7, 0)
+    title:SetTextColor(Skin:TitleColor())
   else
     title:SetPoint("TOPLEFT", 16, main.stock and -6 or -14)
   end
   title:SetText(self.title .. (self.version and ("  |cff888888v" .. self.version .. "|r") or ""))
-  if main.titleBox then
-    -- FF VII: the title's own window, just wide enough
-    main.titleBox:SetWidth(math.floor(main.titleX - 6 + title:GetStringWidth() + 14))
-  end
   if main.stock and main.TitleText then
     main.TitleText:SetText("")
   end
@@ -1368,9 +1328,6 @@ function ARLE:CreatePanel()
   lock:EnableMouse(true)
   lock:EnableMouseWheel(true)
   lock:SetScript("OnMouseWheel", function() end)
-  lock:SetScript("OnMouseDown", function()
-    Skin:Sound("Error") -- FF VII: refused
-  end)
   local shade = lock:CreateTexture(nil, "BACKGROUND")
   shade:SetAllPoints()
   shade:SetColorTexture(0, 0, 0, 0.82)

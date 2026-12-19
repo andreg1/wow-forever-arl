@@ -1,7 +1,7 @@
 -- ARLE.UI.Kit (also ARLE.UIKit): themed widgets for the panel and for every
--- feature window, so everything follows the theme picked in Settings (ARL,
--- EllesmereUI, ElvUI, Blizzard). Features build their frames from these and
--- from ARLE.UI.Window instead of raw templates.
+-- feature window, so everything follows the theme picked in Settings (ARL or
+-- Blizzard). Features build their frames from these and from ARLE.UI.Window
+-- instead of raw templates.
 local _, ns = ...
 local ARLE = ns.ARLE
 local Skin = ARLE.Skin
@@ -126,6 +126,10 @@ function Kit.FilterButtons(bar, list, get, set)
   end
   function buttons.Paint()
     local ar, ag, ab = Skin:Accent()
+    local dr, dg, db = 0.75, 0.75, 0.75
+    if Skin:IsOwn() then
+      dr, dg, db = Skin:Dim()
+    end
     local current = get()
     for _, b in ipairs(buttons) do
       local fs = b:GetFontString()
@@ -133,7 +137,7 @@ function Kit.FilterButtons(bar, list, get, set)
         if b.key == current then
           fs:SetTextColor(ar, ag, ab)
         else
-          fs:SetTextColor(0.75, 0.75, 0.75)
+          fs:SetTextColor(dr, dg, db)
         end
       end
     end
@@ -244,8 +248,7 @@ function Kit.Card(def, spec)
   f:SetWidth(spec.width or C.width)
   f:SetHeight(C.icon + 2 * C.pad)
 
-  -- inside the theme's frame (the FF VII bevel is 4 px)
-  local inset = Skin:Inset()
+  local inset = Skin.EDGE -- (inside the frame's border)
   f.edge = f:CreateTexture(nil, "OVERLAY")
   f.edge:SetPoint("TOPLEFT", inset, -inset)
   f.edge:SetPoint("BOTTOMLEFT", inset, inset)

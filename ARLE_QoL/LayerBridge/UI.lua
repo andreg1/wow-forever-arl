@@ -24,7 +24,7 @@ local ICON = {
   history = "Interface\\Icons\\INV_Misc_PocketWatch_01",
   options = "Interface\\Icons\\INV_Misc_Gear_01",
   -- (themed text buttons: Blizzard's plus / minus / stop art looked out of
-  -- place in the ARL, EllesmereUI and ElvUI themes)
+  -- place in the ARL theme)
   minimize = "text:-",
   expand = "text:+",
   close = "text:x",

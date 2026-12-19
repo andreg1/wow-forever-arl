@@ -206,12 +206,13 @@ function ARLE:InitDB()
   if type(sv.modules) ~= "table" then
     sv.modules = {}
   end
-  -- ARL is the default theme. Versions before 0.3.0 wrote "auto" for
-  -- everyone who never picked one, so that moves to ARL once.
-  if sv.theme == nil or (sv.theme == "auto" and not sv.themeV3) then
+  -- Two themes are left, ARL (the default) and Blizzard: any other saved
+  -- one (FF VII and its "ff7b" try, EllesmereUI, ElvUI, Automatic, all
+  -- dropped on 2026-12-19) becomes ARL, and FF VII's sound switch goes.
+  if sv.theme ~= "blizzard" then
     sv.theme = "arl"
   end
-  sv.themeV3 = true
+  sv.themeV3, sv.ff7Sounds = nil, nil
   self.db = sv
   self:CharModules() -- seeds this character's settings once
   ApplySettingsCopy() -- (before any feature reads its settings)

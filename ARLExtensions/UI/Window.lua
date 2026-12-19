@@ -48,9 +48,8 @@ function Window:New(spec)
   end
   f:RestorePosition()
 
-  -- (inside the theme's frame: the FF VII bevel is 4 px)
-  local inset = Skin:Inset()
-  local top = inset > 1 and 3 or 2
+  local inset = Skin.EDGE -- (inside the frame's border)
+  local top = inset + 1
   f.titleBar = CreateFrame("Frame", nil, f)
   f.titleBar:SetPoint("TOPLEFT", inset + 3, -top)
   f.titleBar:SetPoint("TOPRIGHT", -(inset + 3), -top)
@@ -60,7 +59,6 @@ function Window:New(spec)
   f.close:SetScript("OnClick", function()
     f:Hide()
   end)
-  Skin:SoundOnClick(f.close, "Back") -- FF VII's menu sound
   f.title = Kit.Text(f.titleBar, "GameFontNormalSmall")
   f.title:SetPoint("LEFT", 4, 0)
   f.title:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
@@ -69,7 +67,7 @@ function Window:New(spec)
   function f:SetTitle(text)
     self.title:SetText(text or "")
   end
-  local rule = Skin:Divider(f, 0.08) -- (FF VII's is 3 px: dark, silver, navy)
+  local rule = Kit.Rule(f, 0.08)
   rule:SetPoint("TOPLEFT", inset, -self.HEADER_H)
   rule:SetPoint("TOPRIGHT", -inset, -self.HEADER_H)
 
