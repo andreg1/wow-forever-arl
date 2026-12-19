@@ -1,21 +1,23 @@
 ## Interface: 16001, 120105, 120107
 ## Title: ARL Extensions: Questie
-## Notes: New in Forever stars, Sub-Quest Filter, Rare Objectives alerts and Quest Search, for Questie and QuestieDB.
+## Notes: New in Forever stars, Sub-Quest Filter, Rare Objectives alerts, Quest Search and Quest Chain Tooltips, for Questie and QuestieDB.
 ## Author: aredpanda, andreg1
-## Version: 0.29.2
+## Version: 0.31.2
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions
 ## OptionalDeps: Questie, QuestieDB
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: Questie
 ## X-ARLE-Group: Questie
-## X-ARLE-Features: NewInForever, SubQuestFilter, RareObjectives, QuestSearch
+## X-ARLE-Features: NewInForever, SubQuestFilter, RareObjectives, QuestSearch, QuestChainTips
 ## X-ARLE-Feature-NewInForever: title=New in Forever; extends=Questie; cmd=new; default=off; replaces=Questie_NewInForever
 ## X-ARLE-Feature-SubQuestFilter: title=Sub-Quest Filter; extends=Questie; cmd=subq; default=off; replaces=Questie_SubQuestFilter
 ## X-ARLE-Feature-RareObjectives: title=Rare Objectives; extends=QuestieDB; cmd=rare; default=off; replaces=Questie_RareObjectives
 ## X-ARLE-Feature-QuestSearch: title=Quest Search; extends=QuestieDB; cmd=qs; default=off; replaces=QuestieDB_Search
+## X-ARLE-Feature-QuestChainTips: title=Quest Chain Tooltips; extends=QuestieDB; cmd=chain; default=off
 
 NewInForever.lua
 SubQuestFilter.lua
 RareObjectives.lua
 QuestSearch.lua
+QuestChainTips.lua

@@ -210,7 +210,12 @@ local function SupportTable(private, key)
   local v = private[key]
   if type(v) == "string" and loadstring then
     local fn = loadstring(v)
-    local ok, t = fn and pcall(fn)
+    -- (not `fn and pcall(fn)`: an `and` keeps only pcall's first value, so
+    -- the table was always lost and only Questie's ZoneDB covered for it)
+    local ok, t = false, nil
+    if fn then
+      ok, t = pcall(fn)
+    end
     v = ok and t or nil
   end
   return type(v) == "table" and v or nil

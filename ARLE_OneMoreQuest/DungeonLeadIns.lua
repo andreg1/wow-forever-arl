@@ -52,8 +52,8 @@ end
 local Lib = ARLE.Lib
 local QDB = ARLE.Bridge.QuestieDB
 local Quests = ARLE.Lib.Quests
+local Chains = ARLE.Lib.QuestChains
 
-local SLICE = 250        -- quests indexed per frame
 local MAX_STEPS = 10     -- chain steps walked forward
 local POLL = 0.2         -- seconds between syncs while the window is visible
 local ROW_BADGE = 24     -- px, the icon on a list row (over its quest mark's corner)
@@ -92,62 +92,14 @@ local ICON_FILE = "Interface\\Minimap\\Dungeon"
 -- The chain walk
 -------------------------------------------------------------------------------
 
-local succ          -- questId -> { questIds that follow it }
-local indexState    -- nil, "building", "ready", "failed"
-local indexCount = 0
 local leadCache = {} -- questId -> lead table or false
 local instanceCache = {} -- questId -> the instance it is a quest for, or false
+local startAt = 0 -- the chain index is asked for from then on (out of the login rush)
 
-local function AddNext(from, to)
-  if type(from) ~= "number" or type(to) ~= "number" or from <= 0 or to <= 0 or from == to then
-    return
-  end
-  local list = succ[from]
-  if not list then
-    list = {}
-    succ[from] = list
-  end
-  list[#list + 1] = to
-end
-
-local function IndexQuest(id)
-  AddNext(id, QDB.Quest(id, "nextQuestInChain"))
-  for _, field in ipairs({ "preQuestSingle", "preQuestGroup" }) do
-    local pre = QDB.Quest(id, field)
-    if type(pre) == "table" then
-      for _, p in ipairs(pre) do
-        AddNext(math.abs(tonumber(p) or 0), id)
-      end
-    end
-  end
-end
-
--- Sliced over frames with F:After: dropped if the feature goes off, so
--- OnEnable starts it again from the top.
-local function BuildIndex()
-  if not QDB.Ready() then
-    indexState = "failed"
-    F:Debug("index: QuestieDB's QuestDB isn't there")
-    return
-  end
-  local ids = QDB.AllQuestIds()
-  succ, indexState, indexCount, leadCache, instanceCache = {}, "building", 0, {}, {}
-  local i = 0
-  local function Step()
-    local stop = math.min(#ids, i + SLICE)
-    for j = i + 1, stop do
-      pcall(IndexQuest, ids[j])
-    end
-    i = stop
-    indexCount = i
-    if i < #ids then
-      F:After(0, Step)
-    else
-      indexState = "ready"
-      F:Debug("index: %d quests read", #ids)
-    end
-  end
-  Step()
+-- The successor index is ARLE.Lib.QuestChains (shared with Quest Chain
+-- Tooltips): built once a session, sliced over frames.
+local function Ready()
+  return Chains.State() == "ready"
 end
 
 local DUNGEON_TAGS = { [81] = "dungeon", [85] = "dungeon", [62] = "raid", [88] = "raid", [89] = "raid" }
@@ -224,7 +176,7 @@ end
 -- { questId, name, dungeon, steps } for the nearest dungeon quest this quest
 -- leads to, or nil.
 local function Lead(questId)
-  if indexState ~= "ready" or type(questId) ~= "number" then
+  if not Ready() or type(questId) ~= "number" then
     return nil
   end
   local cached = leadCache[questId]
@@ -238,7 +190,7 @@ local function Lead(questId)
     while head <= #queue and not found do
       local id, depth = queue[head][1], queue[head][2]
       head = head + 1
-      for _, nextId in ipairs(succ[id] or {}) do
+      for _, nextId in ipairs(Chains.Next(id)) do
         if not seen[nextId] and Quests.ForMySide(nextId) then
           seen[nextId] = true
           from[nextId] = id
@@ -271,7 +223,7 @@ end
 -- What a quest is marked for: a lead (above), or { direct = true, dungeon }
 -- for a quest that is itself a dungeon quest (option `direct`); nil if neither.
 local function Marked(questId)
-  if indexState ~= "ready" or type(questId) ~= "number" then
+  if not Ready() or type(questId) ~= "number" then
     return nil
   end
   local here = InstanceOf(questId)
@@ -752,7 +704,7 @@ local function InstallNpcTooltip()
     -- (registered for the session, there's no unregister: while the feature is off it returns at once; a
     -- hidden tooltip table or GUID, in combat or an instance, is never read; errors caught)
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tt, data)
-      if not F._active or tt ~= GameTooltip or not (F.db.npc and F.db.tooltip) or indexState ~= "ready" then
+      if not F._active or tt ~= GameTooltip or not (F.db.npc and F.db.tooltip) or not Ready() then
         return
       end
       if type(data) ~= "table" or Lib.IsSecret(data) then
@@ -782,7 +734,7 @@ local function HideAll()
 end
 
 local function Sync()
-  if indexState ~= "ready" then
+  if GetTime() < startAt or not Chains.Ensure(F) then
     HideAll()
     return
   end
@@ -807,8 +759,7 @@ end
 -------------------------------------------------------------------------------
 
 function F:OnEnable()
-  indexState, leadCache = nil, {}
-  self:After(1, BuildIndex) -- (out of the login rush)
+  leadCache, instanceCache, startAt = {}, {}, GetTime() + 1
   InstallNpcTooltip()
   self:Ticker(POLL, Sync)
   self:On("QUEST_TURNED_IN", function()
@@ -831,7 +782,7 @@ F.commands = {
       self:Print("usage: /arl leads check <questID>")
       return
     end
-    if indexState ~= "ready" then
+    if not Ready() then
       self:Print("still reading QuestieDB's quest chains, try again in a moment.")
       return
     end
@@ -852,11 +803,11 @@ F.commands = {
 }
 
 function F:GetStatus()
-  if indexState == "failed" then
+  if Chains.State() == "failed" then
     return "Active · QuestieDB's quest data wasn't found"
   end
-  if indexState ~= "ready" then
-    return ("Active · reading quest chains (%d quests so far)"):format(indexCount)
+  if not Ready() then
+    return ("Active · reading quest chains (%d quests so far)"):format(Chains.Count())
   end
   local window, map = _G.TrailheadLog, _G.WorldMapFrame
   local mini = F.db.minimap and ("%d quest giver%s on the minimap"):format(shownMini, shownMini == 1 and "" or "s")

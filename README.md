@@ -39,6 +39,7 @@ The FF VII themes' font, Reactor7 (`ARLExtensions/Media/Fonts`), is by Caveras /
 | Questie | Sub-Quest Filter: hides sub-quests until you can pick them up | `/arl subq` | Questie |
 | Questie | Rare Objectives: alerts and a scan key for rare quest mobs you still need | `/arl rare` | QuestieDB |
 | Questie | Quest Search: search quests by text, by zone they lead into, by faction | `/arl qs` | QuestieDB |
+| Questie | Quest Chain Tooltips: hover a quest giver to see whether each quest is part of a chain (and which step), what it needs first and what it unlocks | `/arl chain` | QuestieDB |
 | EllesmereUI | Quest Tracker: clickable quest item buttons, missing-item warnings, zone focus, and "only the quests for where I am", including quests from other zones whose objectives or turn-in are here | `/arl qt` | EllesmereUI Quest Tracker (QuestieDB for "objectives here") |
 | EllesmereUI | Item Lock: Alt+Right-click locks a bag item so it can't be sold or destroyed | `/arl lock` | EllesmereUI Bags |
 | EllesmereUI | BoE Category: bind-on-equip items that aren't bound yet get their own "BoE" category in the bags (optionally only uncommon and better, or with bind-on-use items) | `/arl boe` | EllesmereUI Bags |
