@@ -2,7 +2,7 @@
 ## Title: ARL Extensions: EllesmereUI
 ## Notes: Extras for EllesmereUI: the quest tracker (item buttons, missing items, zone focus) Item Lock and a BoE category for the bags.
 ## Author: aredpanda, andreg1
-## Version: 0.35.0
+## Version: 0.35.1
 ## IconTexture: Interface\AddOns\ARLExtensions\Media\Icon
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions, EllesmereUI
