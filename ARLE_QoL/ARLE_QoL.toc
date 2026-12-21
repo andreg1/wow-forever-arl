@@ -1,8 +1,8 @@
 ## Interface: 16001, 120105, 120107
 ## Title: ARL Extensions: Quality of Life
-## Notes: Sleeping Bag reminders, XP Food, Fishing Pole Alert, Spec Gear Swap, LFG Role Filter, Leveling BiS Spec, Auto Uprank, Quick Loot, Loot Sparkles, Buff Back, Layer Bridge, Share Location, PallyPower Auto-Hide, Soulstone Reminder, Auto Mail, Ready Warnings, Bag Value, the Tier 0.5 Guide and the GPH Tracker.
+## Notes: Sleeping Bag reminders, XP Food, Fishing Pole Alert, Spec Gear Swap, LFG Role Filter, Leveling BiS Spec, Auto Uprank, Quick Loot, Loot Sparkles, Buff Back, Layer Bridge, Share Location, PallyPower Auto-Hide, Soulstone Reminder, Auto Mail, Ready Warnings, Bag Value, the Tier 0.5 Guide, the GPH Tracker and the Pet Helper.
 ## Author: aredpanda, andreg1
-## Version: 0.35.2
+## Version: 0.36.0
 ## IconTexture: Interface\AddOns\ARLExtensions\Media\Icon
 ## Group: ARLExtensions
 ## Dependencies: ARLExtensions
@@ -10,7 +10,7 @@
 ## LoadOnDemand: 1
 ## X-ARLE-Pack: QoL
 ## X-ARLE-Group: QualityOfLife
-## X-ARLE-Features: SleepingBag, XPFood, FishingPoleAlert, SpecGearSwap, LFGRoleFilter, LevelingBiSSpec, AutoUprank, QuickLoot, LootSparkles, BuffBack, LayerBridge, ShareLocation, PallyPowerHide, SoulstoneReminder, AutoMail, ReadyWarnings, BagValue, Tier05Guide, GPHTracker
+## X-ARLE-Features: SleepingBag, XPFood, FishingPoleAlert, SpecGearSwap, LFGRoleFilter, LevelingBiSSpec, AutoUprank, QuickLoot, LootSparkles, BuffBack, LayerBridge, ShareLocation, PallyPowerHide, SoulstoneReminder, AutoMail, ReadyWarnings, BagValue, Tier05Guide, GPHTracker, PetHelper
 ## X-ARLE-Feature-SleepingBag: title=Sleeping Bag; cmd=bag; default=off; replaces=ForeverSleepingBag
 ## X-ARLE-Feature-XPFood: title=XP Food; cmd=food; default=off; replaces=ForeverSnackTrack
 ## X-ARLE-Feature-FishingPoleAlert: title=Fishing Pole Alert; cmd=fish; default=off; replaces=FishingPoleAlert
@@ -30,6 +30,7 @@
 ## X-ARLE-Feature-BagValue: title=Bag Value; requires=Auctionator; cmd=worth; default=off
 ## X-ARLE-Feature-Tier05Guide: title=Tier 0.5 Guide; requires=QuestieDB; cmd=t05; default=off
 ## X-ARLE-Feature-GPHTracker: title=GPH Tracker; requires=Auctionator; cmd=gph; default=off
+## X-ARLE-Feature-PetHelper: title=Pet Helper; requires=QuestieDB; cmd=pet; default=off
 
 SleepingBag.lua
 XPFood.lua
@@ -63,3 +64,6 @@ Tier05\Feature.lua
 GPHTracker\Session.lua
 GPHTracker\UI.lua
 GPHTracker\Feature.lua
+PetHelper\Data.lua
+PetHelper\UI.lua
+PetHelper\Feature.lua

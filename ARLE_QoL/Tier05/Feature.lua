@@ -479,15 +479,7 @@ function G.Pin(tip)
   if not p then
     return
   end
-  if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates) then
-    F:Print(("%s (%.1f, %.1f)."):format(p.label or "there", p.x, p.y))
-    return
-  end
-  local point = Lib.Call(UiMapPoint.CreateFromCoordinates, p.map, p.x / 100, p.y / 100)
-  if point and Lib.Call(C_Map.SetUserWaypoint, point) ~= false then
-    if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
-      Lib.Call(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
-    end
+  if Lib.MapPin(p.map, p.x, p.y) then
     F:Print(("map pin set: %s (%.0f, %.0f)."):format(p.label or "there", p.x, p.y))
   else
     F:Print(("%s (%.1f, %.1f)."):format(p.label or "there", p.x, p.y))

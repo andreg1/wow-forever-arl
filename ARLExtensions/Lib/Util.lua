@@ -372,3 +372,25 @@ function L.MainTalentTree(group)
   end
   return best, trees[best].name, bestPts
 end
+
+-- Map -------------------------------------------------------------------------
+
+-- Puts the game's map pin on uiMapID `map` at x, y (0-100) and tracks it.
+-- Returns true when the pin was set; false when this client can't (the
+-- caller then says the coordinates in chat).
+function L.MapPin(map, x, y)
+  if not (map and x and y and C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates) then
+    return false
+  end
+  if C_Map.CanSetUserWaypointOnMap and L.Call(C_Map.CanSetUserWaypointOnMap, map) == false then
+    return false
+  end
+  local point = L.Call(UiMapPoint.CreateFromCoordinates, map, x / 100, y / 100)
+  if not point or not pcall(C_Map.SetUserWaypoint, point) then
+    return false
+  end
+  if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+    L.Call(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
+  end
+  return true
+end

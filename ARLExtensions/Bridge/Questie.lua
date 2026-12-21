@@ -96,6 +96,42 @@ function DB.NpcPlace(name)
   return place or nil
 end
 
+-- Every spawn of one NPC that lies on a world map, by its ID: a list of
+-- { map = uiMapID, x, y (0-100), area }, or nil. Spawns inside instances
+-- (QuestieDB writes them as -1, -1) are left out. Memoised per ID; a miss
+-- while QuestieDB's zone tables still load isn't kept.
+local spawnMemo = {}
+function DB.NpcSpawns(id)
+  id = tonumber(id)
+  if not id then
+    return nil
+  end
+  local memo = spawnMemo[id]
+  if memo ~= nil then
+    return memo or nil
+  end
+  local Q = ARLE.Bridge.Questie
+  local out = {}
+  local spawns = DB.Npc(id, "spawns")
+  if type(spawns) == "table" then
+    for area, list in pairs(spawns) do
+      local map = type(area) == "number" and type(list) == "table" and Q.UiMapForArea(area)
+      if map then
+        for _, p in ipairs(list) do
+          if type(p) == "table" and type(p[1]) == "number" and p[1] >= 0 and type(p[2]) == "number" then
+            out[#out + 1] = { map = map, x = p[1], y = p[2], area = area }
+          end
+        end
+      end
+    end
+  end
+  local found = out[1] and out or false
+  if found or Q.ZoneReady() then
+    spawnMemo[id] = found
+  end
+  return found or nil
+end
+
 function DB.Enum()
   local lib = _G.LibQuestieDB
   return type(lib) == "table" and type(lib.Enum) == "table" and lib.Enum or nil
