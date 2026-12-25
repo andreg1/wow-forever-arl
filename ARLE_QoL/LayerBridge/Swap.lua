@@ -560,10 +560,10 @@ local function NewAsk(via, target)
   local a = { id = nextId, via = via, active = true, phase = "asking", started = t, deadline = t + ASK_WINDOW,
     phaseAt = t, zone = LB.Zone(), asked = {}, offers = {}, refused = {}, found = 0, joins = 0, progress = {},
     want = target and target.id or nil, wantHost = target and target.host or nil, epoch = LB.Epoch() }
-  function a.Asked(name)
+  function a.Asked(name, netId)
     local key = LB.Key(name)
     if key then
-      a.asked[key] = true
+      a.asked[key] = netId or a.asked[key] or true
     end
   end
   function a.Offer(name, netId)
@@ -619,7 +619,9 @@ function Swap.NetList()
   local out = {}
   for _, net in ipairs(LB.nets) do
     local native = LB.Native(net)
-    out[#out + 1] = net.name .. (native and " (own addon)" or (LB.NetOn(net) and "" or " (off)"))
+    local safe = LB.SafeSkips(net)
+    out[#out + 1] = net.name .. (native and " (own addon)" or not LB.NetOn(net) and " (off)"
+      or safe and " (skipped by safe mode: " .. safe:lower() .. ")" or "")
   end
   return table.concat(out, ", ")
 end
@@ -670,16 +672,18 @@ function Swap.Blocked()
   if LB.Host.Pending() then
     return "Inviting a player"
   end
-  local any, alive = false, false
+  local any, open, safe = false, false, nil
   for _, net in ipairs(LB.nets) do
-    any = any or LB.NetOn(net)
-    alive = alive or (LB.NetOn(net) and not LB.SafeSkips(net))
+    if LB.NetOn(net) then
+      local why = LB.SafeSkips(net)
+      any, open, safe = true, open or not why, safe or why
+    end
   end
   if not any then
     return "No network on"
   end
-  if not alive then
-    return "Dead · safe mode"
+  if not open then
+    return safe .. " · safe mode"
   end
 end
 
@@ -888,6 +892,14 @@ local function OnInvite(_, name, _, _, _, _, isCrossShard)
     Decline(name, "same layer")
     a.refused[key] = true
     LB.Each("OnHostFailed", a, "same", name)
+    return
+  end
+  -- A fight (or death) that began after the ask: joining now would lose us
+  -- this host for a day.
+  local net = LB.Net(a.offers[key] or a.asked[key])
+  local unfit = net and LB.SafeSkips(net)
+  if unfit then
+    Decline(name, "safe mode: " .. unfit:lower())
     return
   end
   a.host, a.hostKey = name, key

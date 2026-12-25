@@ -66,10 +66,11 @@ local F = {
       desc = "Leave the host's group a few seconds after the move. Off: you stay and leave it yourself." },
     { key = "swapWhileDead", type = "boolean", label = "Swap while dead", default = true, cmd = "dead",
       desc = "Swap layers while you're dead or a ghost, as the game allows (run back on another layer)." },
-    { key = "safeMode", type = "boolean", label = "Safe mode: no LayerSwap hosts while dead", default = true,
+    { key = "safeMode", type = "boolean", label = "Safe mode: no LayerSwap hosts while dead or in combat", default = true,
       cmd = "safe",
-      desc = "LayerSwap, Bulo and Forever Simple Layer hosts kick anyone who joins them dead and won't host "
-        .. "them again for a day. While you're dead, swaps ask the other networks only." },
+      desc = "LayerSwap hosts won't invite you again for a day once you've joined them dead or in combat. While "
+        .. "you're dead or fighting, swaps ask the other networks only. Off: LayerSwap hosts are asked anyway, and "
+        .. "each one that sees you like that is lost for the day." },
     { key = "askAutoLayer", type = "boolean", label = "Ask AutoLayer hosts too", default = true, cmd = "askal",
       desc = "When no other host answers within a few seconds, put \"inv layer\" in your chat box for the "
         .. "AutoLayer channel: press Enter to send it (the game doesn't let addons say it for you)." },
@@ -1024,10 +1025,14 @@ function LB.CallNet(net, method, ...)
   end
 end
 
--- Safe mode (default on): while you're dead, networks whose hosts kick dead
--- joiners (LayerSwap's: they won't host you again for a day) aren't asked.
+-- Safe mode (default on): while you're dead or in combat, networks whose
+-- hosts bar such joiners (LayerSwap's: no invite for a day) aren't asked.
+-- Returns why ("Dead", "In combat"), or nil.
 function LB.SafeSkips(net)
-  return net.kicksDead == true and F.db.safeMode ~= false and UnitIsDeadOrGhost("player") and true or false
+  if not net.barsUnfit or F.db.safeMode == false then
+    return nil
+  end
+  return UnitIsDeadOrGhost("player") and "Dead" or InCombatLockdown() and "In combat" or nil
 end
 
 local ASKING = { Ask = true, More = true, Fallback = true }

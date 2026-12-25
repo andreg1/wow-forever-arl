@@ -33,6 +33,12 @@
 -- cuts it there: 0.10.5's longer closing lines got cut mid "[exists" and the
 -- key said "Unknown macro option"). So names that don't fit are left out of
 -- both, never the closing lines. Edits wait for combat to end.
+--
+-- Names added by hand match any mob whose name contains them (0.36.2, the
+-- user's request: "Noboru" finds "Noboru the Cudgel"). In the scan they're a
+-- plain /target, which matches the start of a name; a name that matched
+-- further in ("Cudgel") is scanned by the full name once the mob was seen
+-- (char.fullNames).
 local ADDON = ...
 local ARLE = _G.ARLExtensions
 if not ARLE then
@@ -44,6 +50,7 @@ local Lib = ARLE.Lib
 local RAID_MARKS = { "Star", "Circle", "Diamond", "Triangle", "Moon", "Square", "Cross", "Skull" }
 local MACRO_BASE = "QRareScan"
 local MACRO_LIMIT = 255
+local PARTIAL_MIN = 3 -- letters an added name needs to match as part of a longer one
 local PLACEHOLDER = "/arl rare macro"
 local OLD_ADDON_MACRO = "QRareScan"        -- Questie_RareObjectives' macro (Import)
 local OLD_PLACEHOLDER = "/qrare macro"     -- its placeholder body
@@ -79,7 +86,7 @@ local F = {
       page = "watch" },
     { key = "realert", type = "range", label = "Alert again after (seconds unseen)", min = 10, max = 600,
       step = 10, default = 120, page = "watch" },
-    { key = "manual", type = "list", label = "Also watch these names, everywhere", add = "Watch", default = {},
+    { key = "manual", type = "list", label = "Also watch these names (or parts of names), everywhere", add = "Watch", default = {},
       empty = "(none)", page = "watch" },
     { type = "button", label = "Enemy nameplates on, longer range", desc = "better detection", nocmd = true,
       page = "watch", run = function(def) def:Nameplates() end },
@@ -105,6 +112,7 @@ local watched = {}      -- [npcId] = { name, quests = {[questId] = title}, maps 
 local zonesLoading = false -- a Rebuild found Questie's zone table still empty: another one follows
 local active = {}       -- [npcId] = entry (watched and in your area)
 local activeByName = {} -- [lowercase name] = { name, quests } (active + manual)
+local partials = {}     -- lowercase names added by hand, matched as part of a mob's name
 local lastSeen = {}     -- [guid] = GetTime()
 local playerMaps = {}
 local macroPending = false
@@ -329,12 +337,19 @@ local function Rebuild()
       activeByName[entry.name:lower()] = entry
     end
   end
+  wipe(partials)
+  local full, kept = F.char.fullNames or {}, {}
   for _, name in ipairs(F.db.manual or {}) do
     local key = name:lower()
     if not activeByName[key] then
-      activeByName[key] = { name = name, quests = {} }
+      activeByName[key] = { name = name, quests = {}, manual = true }
     end
+    if #key >= PARTIAL_MIN then
+      partials[#partials + 1] = key
+    end
+    kept[key] = full[key]
   end
+  F.char.fullNames = kept
   UpdateMacro()
   if zonesLoading then
     F:Debug("zone maps aren't loaded yet: rebuilding in 5 s")
@@ -391,6 +406,27 @@ local function Found(entry, guid, unit, pos)
   SetWaypoint(pos)
 end
 
+-- The watched entry for a mob's name: the whole name, else a name added by
+-- hand that is part of it (the alert then says the mob's full name).
+local function EntryForName(name)
+  local low = name:lower()
+  if activeByName[low] then
+    return activeByName[low]
+  end
+  for _, key in ipairs(partials) do
+    local at = low:find(key, 1, true)
+    if at then
+      local full = F.char.fullNames
+      if at > 1 and full[key] ~= name then
+        full[key] = name -- (/target can't find it by this part: scan the full name)
+        F:Debug("%s matched %s: the scan looks for the full name now", key, name)
+        UpdateMacro()
+      end
+      return { name = name, quests = {} }
+    end
+  end
+end
+
 local function EntryForUnit(unit)
   if not Plain(UnitExists(unit)) or Plain(UnitIsDead(unit)) or Plain(UnitIsPlayer(unit)) then
     return
@@ -401,7 +437,11 @@ local function EntryForUnit(unit)
   end
   local name = UnitName(unit)
   if name and not Lib.IsSecret(name) then
-    return activeByName[name:lower()]
+    -- (a player's pet can carry any name: only a whole name counts for it)
+    if Plain(UnitPlayerControlled(unit)) then
+      return activeByName[name:lower()]
+    end
+    return EntryForName(name)
   end
 end
 
@@ -428,7 +468,7 @@ local function CheckVignettes()
     end
     local npcId = info and NpcIdFromGuid(Plain(info.objectGUID))
     local name = info and Plain(info.name)
-    local entry = npcId and active[npcId] or (type(name) == "string" and activeByName[name:lower()])
+    local entry = npcId and active[npcId] or (type(name) == "string" and EntryForName(name)) or nil
     if entry and not Plain(info.isDead) then
       local pos
       if type(uiMap) == "number" and C_VignetteInfo.GetVignettePosition then
@@ -470,12 +510,17 @@ local function ScanText(limit, extra)
   -- Names added by hand (/arl rare add) come first, in the order added, so
   -- they're the last to be left out when the 255 characters run short; then
   -- the quest mobs, by name.
-  local names, taken = {}, {}
+  local names, taken, loose = {}, {}, {}
+  local full = F.char.fullNames or {}
   for _, name in ipairs(F.db.manual or {}) do
     local key = type(name) == "string" and name:lower()
     if key and activeByName[key] and not taken[key] then
       taken[key] = true
-      names[#names + 1] = activeByName[key].name
+      local entry = activeByName[key]
+      local scan = entry.manual and full[key] or entry.name
+      names[#names + 1] = scan
+      -- /target matches the start of a name, /targetexact only all of it
+      loose[scan] = entry.manual and not full[key] and #key >= PARTIAL_MIN or nil
     end
   end
   local rest = {}
@@ -513,7 +558,7 @@ local function ScanText(limit, extra)
   local length = #lines[1] + 1 + #tailText
   local dropped = 0
   for _, name in ipairs(names) do
-    local line = "/targetexact " .. name
+    local line = (loose[name] and "/target " or "/targetexact ") .. name
     if length + #line + 1 > limit then
       dropped = dropped + 1
     else
@@ -852,7 +897,7 @@ F.commands = {
       self:Print("no rare quest mobs to watch for (none in your incomplete quests).")
     end
   end },
-  { name = "add", args = "<name>", help = "watches any mob by name, everywhere", run = function(self, _, raw)
+  { name = "add", args = "<name>", help = "watches any mob whose name contains this, everywhere", run = function(self, _, raw)
     local name = Lib.Trim(raw)
     if name == "" then
       self:Print("usage: /arl rare add <name>")
@@ -861,7 +906,7 @@ F.commands = {
     local list = { unpack(self.db.manual or {}) }
     list[#list + 1] = name
     ARLE:SetOption(self.id, "manual", list)
-    self:Print("watching for " .. name .. " everywhere.")
+    self:Print("watching for any mob with \"" .. name .. "\" in its name, everywhere.")
   end },
   { name = "remove", args = "<name>", help = "stops watching a name you added", run = function(self, rest)
     local list = {}

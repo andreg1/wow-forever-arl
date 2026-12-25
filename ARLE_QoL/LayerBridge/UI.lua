@@ -391,7 +391,7 @@ local OPTIONS = {
   { "auto", "Accept invites automatically" },
   { "autoLeave", "Leave the host's group automatically" },
   { "swapWhileDead", "Swap while dead" },
-  { "safeMode", "Safe mode: no LayerSwap hosts while dead" },
+  { "safeMode", "Safe mode: no LayerSwap if dead / in combat" },
   { "askAutoLayer", "Ask AutoLayer hosts too" },
   { "avoidVisited", "Don't go back to visited layers" },
   { "sound", "Sound when moved" },

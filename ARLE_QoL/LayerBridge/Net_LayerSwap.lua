@@ -23,9 +23,11 @@
 --    invite, and the hosts known to match are asked first.
 --  * A host that can't take us says why: "o" (hosting is off), "s" (asked
 --    lately), "p" (paused: busy, flying, in a group); older ARL said "-".
---  * LayerSwap hosts kick a player who joins them dead and won't host them
---    again for a day: kicksDead (Swap.lua's safe mode skips this network
---    while you're dead).
+--  * LayerSwap hosts look at a guest just after the join, and one who is
+--    dead or in combat isn't invited again for a day (1.14.88 and
+--    1.14.91 also read it for a guest out of their view): barsUnfit (safe mode,
+--    LB.SafeSkips, leaves this network out meanwhile, and asks still queued
+--    when a fight starts wait for its end).
 local _, ns = ...
 local LB = ns.LayerBridge
 if not LB then
@@ -59,7 +61,7 @@ local ASK_WORDS = { inv = true, invite = true, layer = true, layers = true }
 
 local NET = {
   id = "layerswap", name = "LayerSwap", key = "layerswap", prefixes = { PREFIX, BULO_PREFIX },
-  addons = { "LayerSwap", "BuloLayerForever", "ForeverLayers" }, kicksDead = true,
+  addons = { "LayerSwap", "BuloLayerForever", "ForeverLayers" }, barsUnfit = true,
   desc = "Asks LayerSwap, Bulo Layer Forever and Forever Simple Layer hosts in your zone out of sight (a player "
     .. "search, then hidden whispers), and with Host on answers their users' asks.",
 }
@@ -368,14 +370,14 @@ local function Round(st)
   if not Live(st) then
     return
   end
-  if IsInGroup() then
+  if IsInGroup() or LB.SafeSkips(NET) then
     st.held = true
     return
   end
   local sent = 0
   while sent < BURST and st.i <= #st.queue do
     local name = st.queue[st.i]
-    st.ask.Asked(name)
+    st.ask.Asked(name, NET.id)
     local res = Whisper(st.line, name)
     if res == LB.THROTTLED then
       break
@@ -548,7 +550,7 @@ end
 -- more naming no layer, as LayerSwap does (that one can land on a visited
 -- layer; LayerSwap's own trade-off). Not for a "want" ask.
 Anyway = function(st)
-  if not Live(st) or st.want or st.ask.phase ~= "asking" or IsInGroup() then
+  if not Live(st) or st.want or st.ask.phase ~= "asking" or IsInGroup() or LB.SafeSkips(NET) then
     return
   end
   local other = 0
@@ -796,6 +798,9 @@ function NET.Init()
   LB.On("WHO_LIST_UPDATE", OnWhoList)
   LB.On("CHAT_MSG_WHISPER", OnWhisper)
   LB.On("GROUP_LEFT", Resume)
+  LB.On("PLAYER_REGEN_ENABLED", Resume)
+  LB.On("PLAYER_ALIVE", Resume)
+  LB.On("PLAYER_UNGHOST", Resume)
   LB.On("PARTY_INVITE_REQUEST", OnPartyInvite)
   wipe(prefHeard)
   wipe(prefInvited)
