@@ -441,12 +441,18 @@ end
 -- inside Blizzard's Show or Hide of the mail window. Placed against the mail
 -- window's top right corner (bottom right while EllesmereUI's alts list is on).
 -- It lists what goes to whom (a recipient line, then its items with totals),
--- Send / Stop and Settings; an item dropped on it becomes a rule for the
+-- up to MAX_LINES of them at a time (the mouse wheel or the thumb on the right
+-- scrolls the rest; our own thumb, since the game's scroll template brings
+-- layout scripts), Send / Stop and Settings; an item dropped on it becomes a rule for the
 -- character picked in "Send to".
 
 local WINDOW_W = 250
 local LINE_H = 18
-local MAX_LINES = 12
+local MAX_LINES = 12       -- lines shown at once
+local WHEEL_LINES = 3      -- lines per mouse wheel step
+local BAR_W = 6            -- the scroll thumb
+local THUMB_MIN = 20
+local LIST_W = WINDOW_W - 2 * Kit.CARD.pad - Kit.CARD.edge
 local WINDOW_GAP = 4
 
 local lines = {}
@@ -468,7 +474,7 @@ local function Line(i)
   if line then
     return line
   end
-  line = CreateFrame("Button", nil, card.body)
+  line = CreateFrame("Button", nil, card.list)
   line:SetHeight(LINE_H)
   line.icon = line:CreateTexture(nil, "ARTWORK")
   line.icon:SetSize(LINE_H - 2, LINE_H - 2)
@@ -500,7 +506,7 @@ local function SetLine(i, kind, a, b, c)
   local line = Line(i)
   line:ClearAllPoints()
   line:SetPoint("TOPLEFT", 0, -(i - 1) * LINE_H)
-  line:SetPoint("RIGHT", card.body, "RIGHT")
+  line:SetPoint("RIGHT", card.list, "RIGHT")
   line.text:ClearAllPoints()
   line.text:SetPoint("RIGHT", line.count, "LEFT", -6, 0)
   if kind == "to" then
@@ -510,21 +516,41 @@ local function SetLine(i, kind, a, b, c)
     line.text:SetText(c2 and Lib.ColorName(c2) or ("|cffffd100" .. a .. "|r"))
     line.count:SetText("|cff888888" .. Lib.Plural(b, "stack") .. "|r")
     line.itemID = nil
-  elseif kind == "item" then
+  else -- "item"
     line.icon:Show()
     line.icon:SetTexture(Items.GetIcon(a) or QUESTION_ICON)
     line.text:SetPoint("LEFT", line.icon, "RIGHT", 4, 0)
     line.text:SetText(Items.Link(a))
     line.count:SetText(b > 1 and ("x" .. b) or "")
     line.itemID, line.total, line.to = a, b, c
-  else -- "more"
-    line.icon:Hide()
-    line.text:SetPoint("LEFT", 10, 0)
-    line.text:SetText("|cff888888+" .. a .. " more|r")
-    line.count:SetText("")
-    line.itemID = nil
   end
   line:Show()
+end
+
+-- Scrolls the list to `offset` px (kept in range) and puts the thumb there.
+local function ScrollTo(offset)
+  local view, full = card.body:GetHeight(), card.list:GetHeight()
+  local range = math.max(0, full - view)
+  offset = math.min(range, math.max(0, offset))
+  card.offset = offset
+  card.body:SetVerticalScroll(offset)
+  if range > 0 then
+    local h = math.max(THUMB_MIN, view * view / full)
+    card.thumb:SetHeight(h)
+    card.thumb.perPx = range / (view - h) -- list px per px the thumb moves
+    card.thumb:SetPoint("TOPRIGHT", card.track, "TOPRIGHT", 0, -offset / card.thumb.perPx)
+  end
+  card.track:SetShown(range > 0)
+  card.thumb:SetShown(range > 0)
+end
+
+-- The list's size after a paint; it stays where it was scrolled to.
+local function FitList(n)
+  local shown = math.min(n, MAX_LINES)
+  card.body:SetHeight(math.max(1, shown * LINE_H))
+  card.list:SetSize(LIST_W - (n > MAX_LINES and BAR_W + 4 or 0), math.max(1, n * LINE_H))
+  card.extra = n > 0 and (shown * LINE_H + 6) or 0
+  ScrollTo(card.offset or 0)
 end
 
 local function Paint()
@@ -553,36 +579,23 @@ local function Paint()
     card:SetPoint("TOPLEFT", frame, "TOPRIGHT", WINDOW_GAP, 0)
   end
 
-  -- The lines: each recipient, then its items, up to MAX_LINES.
-  local n, left = 0, 0
+  -- The lines: each recipient, then its items.
+  local n = 0
   for _, entry in ipairs(plan) do
     local order, totals = Totals(entry)
     if #order > 0 then
-      if n + 2 > MAX_LINES then
-        left = left + #order
-      else
+      n = n + 1
+      SetLine(n, "to", entry.to, #entry.stacks)
+      for _, id in ipairs(order) do
         n = n + 1
-        SetLine(n, "to", entry.to, #entry.stacks)
-        for _, id in ipairs(order) do
-          if n + 1 > MAX_LINES then
-            left = left + 1
-          else
-            n = n + 1
-            SetLine(n, "item", id, totals[id], entry.to)
-          end
-        end
+        SetLine(n, "item", id, totals[id], entry.to)
       end
     end
-  end
-  if left > 0 then
-    n = math.min(n + 1, MAX_LINES + 1)
-    SetLine(n, "more", left)
   end
   for i = n + 1, #lines do
     lines[i]:Hide()
   end
-  card.body:SetHeight(math.max(1, n * LINE_H))
-  card.extra = n > 0 and (n * LINE_H + 6) or 0
+  FitList(n)
 
   local stacks, people = PlanCounts(plan)
   local target = Store(F).target
@@ -623,16 +636,62 @@ local function TakeDrop()
   F:DropItem()
 end
 
+-- The scrolled list in the card: a clipping frame, its lines' frame, and a thumb.
+local function MakeList()
+  card.body = CreateFrame("ScrollFrame", nil, card)
+  card.body:SetPoint("TOPLEFT", card.sub, "BOTTOMLEFT", 0, -6)
+  card.body:SetSize(LIST_W, 1)
+  card.list = CreateFrame("Frame", nil, card.body)
+  card.list:SetSize(LIST_W, 1)
+  card.body:SetScrollChild(card.list)
+  card.body:EnableMouseWheel(true)
+  F:Script(card.body, "OnMouseWheel", function(_, delta)
+    ScrollTo((card.offset or 0) - delta * WHEEL_LINES * LINE_H)
+  end)
+
+  card.track = card:CreateTexture(nil, "ARTWORK")
+  card.track:SetPoint("TOPRIGHT", card.body, "TOPRIGHT")
+  card.track:SetPoint("BOTTOMRIGHT", card.body, "BOTTOMRIGHT")
+  card.track:SetWidth(BAR_W)
+  card.track:SetColorTexture(1, 1, 1, 0.03)
+  local thumb = CreateFrame("Button", nil, card)
+  thumb:SetFrameLevel(card.body:GetFrameLevel() + 5)
+  thumb:SetSize(BAR_W, THUMB_MIN)
+  local color = ARLE.Skin.ARL.thumb
+  local fill = thumb:CreateTexture(nil, "ARTWORK")
+  fill:SetAllPoints()
+  fill:SetColorTexture(color[1], color[2], color[3], 1)
+  local hover = thumb:CreateTexture(nil, "HIGHLIGHT")
+  hover:SetAllPoints()
+  hover:SetColorTexture(1, 1, 1, 0.15)
+  card.thumb = thumb
+
+  local function CursorY()
+    local _, y = GetCursorPosition()
+    return y / thumb:GetEffectiveScale()
+  end
+  local function Drag()
+    if not IsMouseButtonDown("LeftButton") then
+      F:Script(thumb, "OnUpdate", nil) -- let go, also when the window hid meanwhile
+      return
+    end
+    ScrollTo(thumb.fromOffset + (thumb.fromY - CursorY()) * thumb.perPx)
+  end
+  F:Script(thumb, "OnMouseDown", function(_, button)
+    if button == "LeftButton" then
+      thumb.fromY, thumb.fromOffset = CursorY(), card.offset or 0
+      F:Script(thumb, "OnUpdate", Drag)
+    end
+  end)
+end
+
 local function MakeCard()
   if card then
     return
   end
   card = Kit.Card(F, { width = WINDOW_W })
   card:Hide()
-  card.body = CreateFrame("Frame", nil, card)
-  card.body:SetPoint("TOPLEFT", card.sub, "BOTTOMLEFT", 0, -6)
-  card.body:SetPoint("RIGHT", card, "RIGHT", -Kit.CARD.pad, 0)
-  card.body:SetHeight(1)
+  MakeList()
   -- (the note goes under the item lines)
   card.note:ClearAllPoints()
   card.note:SetPoint("TOPLEFT", card.body, "BOTTOMLEFT", 0, -4)
@@ -883,6 +942,9 @@ function F:OnMailShow()
   mailOpen = true
   self.sentHere = nil
   self:Debug("mailbox opened")
+  if card then
+    card.offset = 0 -- the list starts at the top
+  end
   BuildPlan()
   Paint()
   self:After(0.1, Paint) -- once the game has shown the mail window
