@@ -45,7 +45,7 @@ local MAX_FAILS = 3
 
 local AH = C_AuctionHouse
 
-local lines = {} -- { id, need, cap, value, bought, spent, skip, fails, from, variant, name, link }
+local lines = {} -- { id, need, cap, value, bought, spent, skip, fails, from, variant, name, link, onBought }
 local step = "idle" -- idle / search / ready / quote / confirm / buying
 local cur, offer
 local sent = { at = 0, tries = 0 }
@@ -144,7 +144,8 @@ end
 
 -- Replaces the list with `wants` = { [id] = { qty, unit, hard, value } } from `from` (a plan's name): `hard` =
 -- the unit price is the cap itself (no margin); `value` = what one is worth (an offer must earn on it). Gear:
--- keyed by anything, with `id` (the item), `variant` and `name` (the variant's name, for the notes).
+-- keyed by anything, with `id` (the item), `variant` and `name` (the variant's name, for the notes). `onBought(qty)`
+-- (optional) is told of each purchase that went through.
 -- Refused while a purchase is being answered.
 function B.Load(from, wants)
   if step == "buying" or step == "quote" then
@@ -160,7 +161,8 @@ function B.Load(from, wants)
       end
       if cap > 0 then
         lines[#lines + 1] = { id = w.id or id, need = w.qty, cap = cap, value = w.value, bought = 0, spent = 0,
-          fails = 0, from = from, variant = w.variant, name = w.name, link = w.link }
+          fails = 0, from = from, variant = w.variant, name = w.name, link = w.link,
+          onBought = w.onBought }
       end
     end
   end
@@ -365,6 +367,9 @@ local function Bought(qty, total)
   if l then
     l.bought, l.spent = l.bought + qty, l.spent + total
     note = ("bought %dx %s for %s"):format(qty, LineName(l), U.Money(total))
+    if l.onBought then
+      ns.Call(l.onBought, qty)
+    end
   end
   step, cur, offer = "idle", nil, nil
   Changed()

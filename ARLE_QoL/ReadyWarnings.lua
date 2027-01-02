@@ -27,7 +27,18 @@
 --
 -- When an entry turns ready: a chat line, the Alert preset's sound / raid
 -- warning / flash, and a Kit.Card listing what's ready (Dismiss until it's used
--- again, Snooze). All of it waits while in combat, dead, on a taxi, and (by
+-- again, Snooze). Materials (0.37.0): an entry that is a craft has materials: ItemTree's
+-- recipe (ARLE.Bridge.ItemTree, kept in store.mats so its data is only loaded
+-- once per ItemTree version), or PRESETS' own (the Salt Shaker). Every
+-- character writes what it holds of them (bags and bank) to
+-- store.stock[<First Surname>] = { have, incoming, side, at }; incoming is
+-- what was bought or mailed to it and hasn't arrived: it goes down as `have`
+-- goes up, so nothing is bought or mailed twice. While the auction house is
+-- open the card says what the ready crafts are missing and buys it through
+-- the Auction House feature's buy plan window; Auto Mail sends each character
+-- its share (F:Needs, F:Keep, F:NoteIncoming).
+--
+-- Warnings wait while in combat, dead, on a taxi, and (by
 -- default) in dungeons and raids. Nothing protected is touched: the card holds
 -- no secure button.
 local ADDON = ...
@@ -45,6 +56,8 @@ local SUGGEST_MIN_MS = 120000 -- spells with at least this base cooldown are sug
 local ROW_H = 24
 local MAX_ENTRIES = 40
 local FORGET_DAYS = 120       -- a character unseen this long drops off
+local INCOMING_DAYS = 30      -- a mail not taken by then has gone back
+local STOCK_DELAY = 5         -- seconds after a loading screen before the bags' counts are trusted
 -- The client's cooldown clock is the computer's uptime in ms, 32 bits: a
 -- cooldown started before the computer last rebooted reads its start this far
 -- in the future (seconds). No real cooldown is longer than half of it.
@@ -56,7 +69,7 @@ local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local PRESETS = {
   { kind = "spell", id = 17187 }, -- Transmute: Arcanite
   { kind = "spell", id = 18560 }, -- Mooncloth
-  { kind = "item", id = 15846 },  -- Salt Shaker
+  { kind = "item", id = 15846, mats = { { 8150, 1 } } }, -- Salt Shaker: Deeprock Salt
 }
 
 local F = {
@@ -69,7 +82,8 @@ local F = {
   description = "A warning on your screen when a spell or item you pick is ready to use again: a Legacy talent, "
     .. "a transmute, a trinket. Drag a spell from your spellbook or an item from your bags onto the slot, or type "
     .. "its name. The list is the same on all your characters, and you're told when one is ready on another "
-    .. "character too.",
+    .. "character too. For crafts, the reminder buys the missing materials while the auction house is open, and "
+    .. "Auto Mail sends each character its share.",
   pages = {
     { key = "alert", label = "Sound and raid warning" },
   },
@@ -95,6 +109,8 @@ local wasReady = {}   -- key -> true once announced this session (false = seen o
 local dismissed = {}  -- key -> true until it goes on cooldown again
 local snoozeUntil, testUntil
 local lastShown = {}  -- for /arl report
+local ahOpen, ahHidden = false, false -- the auction house is open; the reminder was closed during this visit
+local stockFrom = 0   -- GetTime() from which this character's counts are trusted
 
 -------------------------------------------------------------------------------
 -- The list
@@ -359,6 +375,244 @@ local function Publish(states)
   end
 end
 
+-------------------------------------------------------------------------------
+-- Materials: what the ready crafts need, and who has it
+-------------------------------------------------------------------------------
+
+-- An entry's materials { { itemID, count } }, or nil (not a craft, or not known yet).
+local function MatsOf(e)
+  for _, p in ipairs(PRESETS) do
+    if p.mats and p.kind == e.kind and p.id == e.id then
+      return p.mats
+    end
+  end
+  if e.kind ~= "spell" then
+    return nil
+  end
+  local store = Store()
+  local version = C_AddOns and C_AddOns.GetAddOnMetadata and Lib.Str((Call(C_AddOns.GetAddOnMetadata, "ItemTree", "Version")))
+  if type(store.mats) ~= "table" or (version and store.matsFrom ~= version) then
+    store.mats, store.matsFrom = {}, version
+  end
+  local key = Key(e)
+  local mats = store.mats[key]
+  if mats == nil and not InCombatLockdown() then -- (the first look loads ItemTree's data)
+    local r = ARLE.Bridge.ItemTree.Recipe(e.id)
+    if r then
+      mats = {}
+      for _, re in ipairs(r.re) do
+        local id, n = tonumber(re[1]), tonumber(re[2]) or 1
+        if id and n > 0 then
+          mats[#mats + 1] = { id, n }
+        end
+      end
+    elseif r == false then
+      mats = false
+    end
+    store.mats[key] = mats
+  end
+  return mats and #mats > 0 and mats or nil
+end
+
+-- A character's stock record: { have = { [itemID] = n }, incoming = { [itemID] = { n, at } }, side, at }.
+local function Stock(name)
+  local store = Store()
+  store.stock = type(store.stock) == "table" and store.stock or {}
+  local s = store.stock[name]
+  if type(s) ~= "table" then
+    s = {}
+    store.stock[name] = s
+  end
+  s.have = type(s.have) == "table" and s.have or {}
+  s.incoming = type(s.incoming) == "table" and s.incoming or {}
+  return s
+end
+
+local function Side()
+  return Lib.Plain((UnitFactionGroup("player")))
+end
+
+local function Incoming(name, id)
+  local i = Stock(name).incoming[id]
+  if type(i) ~= "table" or Lib.Now() - (i.at or 0) > INCOMING_DAYS * 86400 then
+    return 0
+  end
+  return i.n or 0
+end
+
+-- This character's counts of every material on the list, for the others to read; what came in is no longer on
+-- its way.
+local function UpdateStock()
+  local me = Me()
+  if not me or GetTime() < stockFrom then
+    return
+  end
+  local s, have = Stock(me), {}
+  for _, e in ipairs(List()) do
+    for _, m in ipairs(MatsOf(e) or {}) do
+      have[m[1]] = Items.Count(m[1], true)
+    end
+  end
+  for id, n in pairs(have) do
+    local came, i = n - (s.have[id] or 0), s.incoming[id]
+    if i and came > 0 and s.have[id] then
+      i.n = i.n - came
+      F:Debug("%dx %s arrived", came, Items.Name(id))
+    end
+    if i and Incoming(me, id) <= 0 then
+      s.incoming[id] = nil
+    end
+  end
+  s.have, s.side, s.at = have, Side(), Lib.Now()
+  for name, other in pairs(Store().stock) do
+    if name ~= me and type(other) == "table" and other.at and s.at - other.at > FORGET_DAYS * 86400 then
+      Store().stock[name] = nil
+    end
+  end
+end
+
+-- n of an item were bought for, or mailed to, a character (Auto Mail, the buy plan). Only materials are kept.
+function F:NoteIncoming(name, id, n)
+  if not name then
+    return
+  end
+  for _, e in ipairs(List()) do
+    for _, m in ipairs(MatsOf(e) or {}) do
+      if m[1] == id then
+        for known in pairs(Chars()) do -- (a typed mail rule may write the name in other letters)
+          if known:lower() == name:lower() then
+            name = known
+          end
+        end
+        Stock(name).incoming[id] = { n = Incoming(name, id) + n, at = Lib.Now() }
+        self:Debug("%dx %s on its way to %s", n, Items.Name(id), name)
+        self:Schedule()
+        return
+      end
+    end
+  end
+end
+
+-- One craft per ready entry: { [character] = { class, items = { [itemID] = n }, why = { [itemID] = text } } }.
+local function ReadyCrafts()
+  local out, me, side = {}, Me(), Side()
+  local function add(name, class, e, mats)
+    local c = out[name] or { class = class, items = {}, why = {} }
+    out[name] = c
+    for _, m in ipairs(mats) do
+      c.items[m[1]] = (c.items[m[1]] or 0) + m[2]
+      c.why[m[1]] = (c.why[m[1]] and c.why[m[1]] .. ", " or "") .. NameOf(e)
+    end
+  end
+  for _, e in ipairs(List()) do
+    local mats = not e.off and me and MatsOf(e)
+    if mats then
+      local s = Read(e)
+      if s.known and s.remaining <= 0 then
+        add(me, select(2, UnitClass("player")), e, mats)
+      end
+      for _, o in ipairs(F.db.others and Others(e) or {}) do
+        local theirs = o.ready and Stock(o.who).side
+        if o.ready and (not theirs or not side or theirs == side) then
+          add(o.who, o.class, e, mats)
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- What the other characters still need, by name: { { to, class, items = { [itemID] = n }, why } }.
+function F:Needs()
+  local out, me = {}, Me()
+  for name, c in pairs(ReadyCrafts()) do
+    if name ~= me then
+      local have, items = Stock(name).have, {}
+      for id, n in pairs(c.items) do
+        local left = n - (have[id] or 0) - Incoming(name, id)
+        if left > 0 then
+          items[id] = left
+        end
+      end
+      if next(items) then
+        out[#out + 1] = { to = name, class = c.class, items = items, why = c.why }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.to < b.to end)
+  return out
+end
+
+-- What this character's own ready crafts need from its bags (the bank's share left out): { [itemID] = n }.
+function F:Keep()
+  local mine, out = ReadyCrafts()[Me() or ""], {}
+  for id, n in pairs(mine and mine.items or {}) do
+    n = n - (Items.Count(id, true) - Items.Count(id))
+    if n > 0 then
+      out[id] = n
+    end
+  end
+  return out
+end
+
+-- What nobody has yet: every need, minus what this character holds and has on its way. { [itemID] = n }.
+function F:Missing()
+  local me, total = Me(), {}
+  if not me then
+    return total
+  end
+  local mine = ReadyCrafts()[me]
+  for id, n in pairs(mine and mine.items or {}) do
+    total[id] = n
+  end
+  for _, need in ipairs(self:Needs()) do
+    for id, n in pairs(need.items) do
+      total[id] = (total[id] or 0) + n
+    end
+  end
+  for id, n in pairs(total) do
+    n = n - Items.Count(id, true) - Incoming(me, id)
+    total[id] = n > 0 and n or nil
+  end
+  return total
+end
+
+-- "4x Thorium Bar, 2x Felcloth"
+local function ItemsText(items)
+  local parts = {}
+  for id, n in pairs(items) do
+    parts[#parts + 1] = { Items.Name(id), n }
+  end
+  table.sort(parts, function(a, b) return a[1] < b[1] end)
+  for i, p in ipairs(parts) do
+    parts[i] = p[2] .. "x " .. p[1]
+  end
+  return table.concat(parts, ", ")
+end
+
+-- The Auction House feature, while it's on.
+local function Shop()
+  local m = ARLE.modules and ARLE.modules.AuctionHouse
+  return m and m._active and m.BuyMaterials and m or nil
+end
+
+function F:BuyMissing()
+  local shop, missing = Shop(), self:Missing()
+  if not shop then
+    self:Print("turn on Auction House in /arl to buy materials from here.")
+  elseif not ahOpen then
+    self:Print("open the auction house first.")
+  elseif not next(missing) then
+    self:Print("nothing to buy: every ready craft has its materials, or they're on their way.")
+  else
+    local me = Me()
+    shop:BuyMaterials(missing, function(id, n)
+      F:NoteIncoming(me, id, n)
+    end)
+    self:After(1, self.Evaluate) -- (Search prices turns into Buy materials)
+  end
+end
+
 -- The trade skill window knows profession cooldowns: kept for every listed spell.
 function F:ReadTradeSkills()
   if not (_G.GetNumTradeSkills and _G.GetTradeSkillInfo and _G.GetTradeSkillCooldown) then
@@ -610,14 +864,23 @@ local function BuildCard()
     for key in pairs(card.keys or {}) do
       dismissed[key] = true
     end
+    ahHidden = ahOpen
     testUntil = nil
     HideCard()
   end)
   card:AddButton("Snooze", 52, function()
     snoozeUntil = GetTime() + (F.db.snooze or 30) * 60
+    ahHidden = ahOpen
     testUntil = nil
     HideCard()
   end)
+  card.buy = card:AddButton("Buy materials", 88, function()
+    F:BuyMissing()
+  end)
+  card.buy:Hide()
+  Kit.Tip(card.buy, "Materials", "Buys what the ready crafts are missing, for all your characters listed here, "
+    .. "through the buy plan window. Prices over an hour old are searched first. Take them out of the mail and "
+    .. "Auto Mail sends each character its share.")
   Kit.Tip(card.buttons[1], "Dismiss", "Hides it until these are used and ready again.")
   F:Script(card.buttons[2], "OnEnter", function(b)
     Kit.SimpleTooltip(b, "Snooze", "Hides it for " .. (F.db.snooze or 30) .. " minutes.")
@@ -625,7 +888,7 @@ local function BuildCard()
   F:Script(card.buttons[2], "OnLeave", GameTooltip_Hide)
 end
 
-local function ShowCard(ready)
+local function ShowCard(ready, missing)
   if not card then
     BuildCard()
   end
@@ -644,9 +907,27 @@ local function ShowCard(ready)
   elseif first.kind == "item" then
     note = "Use it from your bags."
   end
+  local also = #others > 0 and ("Also ready: " .. table.concat(others, ", ")) or nil
+  local state
+  if missing then
+    local shop = Shop()
+    state = shop and shop:MaterialsState(missing)
+    also = (also and also .. "\n" or "") .. "|cffffffffMissing: " .. ItemsText(missing) .. "|r"
+    if not shop then
+      note = "Turn on Auction House in /arl to buy them from here."
+    elseif state == "vendor" then
+      note = "A vendor sells these."
+    elseif state == "buying" then
+      note = "Finish the buy plan first."
+    else
+      note = nil
+    end
+  end
+  card.buy:SetText(state == "search" and "Search prices" or "Buy materials")
+  card.buy:SetShown(state == "search" or state == "buy")
+  card:SetFrameStrata(ahOpen and "HIGH" or "MEDIUM") -- (over the auction house's window)
   card.icon:SetTexture(first.icon)
-  card:SetLines(first.text or (first.label .. " is ready"),
-    #others > 0 and ("Also ready: " .. table.concat(others, ", ")) or nil, note)
+  card:SetLines(first.text or (first.label .. " is ready"), also, note)
   card:Show()
 end
 
@@ -687,6 +968,7 @@ function F:Evaluate()
   end
   local blocked = Blocked()
   local ready, fresh, states = {}, {}, {}
+  local all = {} -- ready, dismissed ones too
   -- One check: a cooldown running (false) or over (a ready entry r).
   local function Check(key, isReady, r)
     if not isReady then
@@ -694,6 +976,7 @@ function F:Evaluate()
       dismissed[key] = nil
       return
     end
+    all[#all + 1] = r
     if not dismissed[key] then
       ready[#ready + 1] = r
     end
@@ -724,16 +1007,19 @@ function F:Evaluate()
     end
   end
   Publish(states)
+  UpdateStock()
   if not blocked then
     firstPass = false
   end
   -- This character's own first.
-  table.sort(ready, function(a, b)
+  local function OwnFirst(a, b)
     if (a.who == nil) ~= (b.who == nil) then
       return a.who == nil
     end
     return a.name < b.name
-  end)
+  end
+  table.sort(ready, OwnFirst)
+  table.sort(all, OwnFirst)
   if #fresh > 0 then
     local names = {}
     for _, r in ipairs(fresh) do
@@ -747,14 +1033,23 @@ function F:Evaluate()
     ARLE.UI.Alert:Nag(self, text:upper())
     snoozeUntil = nil
   end
+  -- At the auction house with materials missing, the reminder comes back even when dismissed or snoozed (its
+  -- button is the way to buy them), until it's closed there.
+  local missing = ahOpen and self:Missing() or nil
+  if missing and (not next(missing) or ahHidden) then
+    missing = nil
+  end
+  if missing and #all > 0 then
+    ready = all
+  end
   lastShown = ready
-  if blocked or #ready == 0 or not self.db.card or (snoozeUntil and GetTime() < snoozeUntil) then
+  if blocked or #ready == 0 or not self.db.card or (not missing and snoozeUntil and GetTime() < snoozeUntil) then
     if blocked and #ready > 0 then
       self:Debug("%d ready, reminder waits: %s", #ready, blocked)
     end
     HideCard()
   else
-    ShowCard(ready)
+    ShowCard(ready, missing)
   end
   if paneFrame and paneFrame:IsVisible() then
     self:RefreshPane(paneFrame)
@@ -998,11 +1293,27 @@ end
 
 function F:OnEnable()
   wasReady, dismissed, snoozeUntil, testUntil, firstPass = {}, {}, nil, nil, true
+  ahOpen = _G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() or false
+  ahHidden = false
+  stockFrom = GetTime() + STOCK_DELAY
   MoveOldList(self)
-  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "SPELL_UPDATE_COOLDOWN", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED",
+  for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED",
     "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_ALIVE", "PLAYER_UNGHOST", "ZONE_CHANGED_NEW_AREA" }) do
     self:On(e, self.Schedule)
   end
+  self:On("PLAYER_ENTERING_WORLD", function()
+    stockFrom = GetTime() + STOCK_DELAY
+    self:Schedule()
+  end)
+  self:On("AUCTION_HOUSE_SHOW", function()
+    ahOpen, ahHidden = true, false
+    self:Schedule()
+    self:After(2, self.Evaluate) -- (the ARL tab is made a moment after the window)
+  end)
+  self:On("AUCTION_HOUSE_CLOSED", function()
+    ahOpen = false
+    self:Schedule()
+  end)
   self:On("PLAYER_REGEN_DISABLED", HideCard)
   self:On("PLAYER_DEAD", HideCard)
   local function Trade()
@@ -1078,6 +1389,19 @@ function F:ReportDetails()
       lines[#lines + 1] = "     " .. (OtherText(o):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
     end
   end
+  for name in pairs(type(Store().stock) == "table" and Store().stock or {}) do
+    local s, parts = Stock(name), {}
+    for id, n in pairs(s.have) do
+      parts[#parts + 1] = Items.Name(id) .. " " .. n .. (Incoming(name, id) > 0 and "+" .. Incoming(name, id) or "")
+    end
+    for id in pairs(s.incoming) do
+      if not s.have[id] then
+        parts[#parts + 1] = Items.Name(id) .. " 0+" .. Incoming(name, id)
+      end
+    end
+    lines[#lines + 1] = "materials, " .. name .. " (held+on the way): " .. table.concat(parts, ", ")
+  end
+  lines[#lines + 1] = "missing: " .. ItemsText(self:Missing())
   local names = {}
   for name in pairs(Chars()) do
     names[#names + 1] = name
@@ -1103,6 +1427,40 @@ local function PrintList(self)
   end
 end
 
+local function PrintNeeds(self)
+  local me, crafts = Me(), ReadyCrafts()
+  if not me or not next(crafts) then
+    self:Print("no craft on your list is ready, so no materials are needed.")
+    return
+  end
+  self:Print("materials for the ready crafts:")
+  local names = {}
+  for name in pairs(crafts) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local c, have = crafts[name], Stock(name).have
+    print("   " .. Who(name, c.class) .. (name == me and " (you)" or ""))
+    for id, n in pairs(c.items) do
+      local held = name == me and Items.Count(id, true) or have[id]
+      local text = "      " .. n .. "x " .. Items.Link(id) .. " for " .. c.why[id] .. ": "
+        .. (held and held .. " held" or "not seen yet, log in there once")
+      local coming = Incoming(name, id)
+      if coming > 0 then
+        text = text .. ", " .. coming .. " on the way"
+      end
+      local bank = name == me and Items.Count(id, true) - Items.Count(id) or 0
+      if bank > 0 then
+        text = text .. " (" .. bank .. " in your bank)"
+      end
+      print(text)
+    end
+  end
+  local missing = ItemsText(self:Missing())
+  print("   " .. (missing ~= "" and ("Still to buy: " .. missing) or "Nothing left to buy."))
+end
+
 F.commands = {
   { name = "list", help = "what's on the list and when each is ready", run = PrintList },
   { name = "add", args = "<spell or item>", help = "adds a spell you know or an item (name, ID or link)",
@@ -1117,6 +1475,16 @@ F.commands = {
     end
     self:Remove(n)
   end },
+  { name = "needs", help = "the materials your characters' ready crafts need, have and wait for", run = PrintNeeds },
+  { name = "buy", help = "buys the missing materials (auction house open)", run = function(self) self:BuyMissing() end },
+  { name = "forget", help = "forgets what's on its way (a mail that went back), so it's bought and mailed again",
+    run = function(self)
+      for name in pairs(type(Store().stock) == "table" and Store().stock or {}) do
+        Stock(name).incoming = {}
+      end
+      self:Print("nothing counts as on its way any more.")
+      self:Schedule()
+    end },
   { name = "suggest", help = "your spells with long cooldowns that aren't on the list", run = function(self)
     local list = Suggestions()
     if #list == 0 then

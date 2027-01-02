@@ -31,6 +31,17 @@
 -- mail tabs are never switched (clicking a tab runs Blizzard code that its
 -- send path reads later; EllesmereUI's mail alts note avoids it too).
 --
+-- Materials (0.37.0, setting `materials`): what Ready Warnings says the
+-- player's other characters need for a craft that's off cooldown (its
+-- F:Needs) goes to them first, one craft's worth each, from anything in the
+-- bags; what this character's own ready crafts need (F:Keep) is held back from
+-- the rules. A mail takes whole stacks, so a run first splits those amounts
+-- off into free slots of normal bags, one at a time (Prepare), and plans again
+-- after each; a share that can't be split off isn't sent, and its stack stays.
+-- While the mailbox is open and nothing came into the bags for MATS_QUIET
+-- seconds, a run with only the materials starts by itself (the player taking
+-- bought materials out of the mail); the rules run on opening or with Send.
+--
 -- From EllesmereUI's bags (when installed): Shift+Right-click a bag item opens
 -- a menu of your characters (the one it goes to ticked), "Don't mail it" and
 -- the settings (bagClickWith: Shift+Right, Ctrl+Shift+Right or off; Alt+Right
@@ -58,9 +69,13 @@ local SEND_TIMEOUT = 15    -- seconds to wait for the server's answer
 local AUTO_DELAY = 0.4     -- seconds after the mailbox opens before an auto run
 local ALT_DAYS = 120       -- a character's name is forgotten after this many days unseen
 local SUBJECT_MAX = 60
+local MATS_QUIET = 1.5     -- seconds without a bag change before the materials are sent
+local SPLIT_POLL = 0.2     -- seconds between looks at a stack being split off
+local SPLIT_TIMEOUT = 4    -- seconds for it to settle
+local MAX_SPLITS = 40      -- per run
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local SETTINGS_KEY = "mailSettings" -- self.shared key (in SHARED_ONLY)
-local DEFAULTS = { rules = {}, auto = true, chat = true, bagClickWith = "SHIFT-RIGHT", bagIcon = true }
+local DEFAULTS = { rules = {}, auto = true, chat = true, materials = true, bagClickWith = "SHIFT-RIGHT", bagIcon = true }
 local BAG_CLICKS = {
   { value = "SHIFT-RIGHT", label = "Shift+Right-click" },
   { value = "CTRL-SHIFT-RIGHT", label = "Ctrl+Shift+Right-click" },
@@ -107,6 +122,7 @@ local F = {
   commandHelp = "mails chosen items to chosen characters at a mailbox",
   description = "Sends the items you pick to the characters you pick as soon as you open a mailbox "
     .. "(hold Shift to skip), or with Send in the window beside the mailbox. Soulbound and locked items stay. "
+    .. "With Ready Warnings on, characters whose craft is ready get its materials first. "
     .. "The same on all your characters; nothing is mailed to the one you're on.",
   pages = {
     { key = "rules", label = "What goes where",
@@ -117,6 +133,8 @@ local F = {
   options = {
     { type = "info", text = function(def) return def:GetStatus() end, page = "send" },
     Account({ key = "auto", type = "boolean", label = "Send as soon as I open a mailbox", page = "send" }),
+    Account({ key = "materials", type = "boolean", page = "send",
+      label = "Send materials to characters whose cooldown is ready (Ready Warnings)" }),
     Account({ key = "chat", type = "boolean", label = "Say in chat what was sent", page = "send" }),
     Account({ key = "bagClickWith", type = "select", page = "rules", values = BAG_CLICKS,
       label = "Click a bag item to pick who gets it (EllesmereUI bags)" }),
@@ -128,8 +146,11 @@ local F = {
 
 local mailOpen = false
 local plan = {}         -- { { to = "First Surname", stacks = { { bag, slot, itemID, count } } } }
-local run = nil         -- { queue = plan, i = recipient index, pending = { to, slots, at }, sent = {} }
+local run = nil         -- { only = materials only, noSplit, splits = count, split = being split off, queue = plan, i = recipient index, pending = { to, slots, at }, sent = {} }
 local runGen = 0        -- bumped to drop the timers of a finished or stopped run
+local skipVisit = false -- no run by itself until the mailbox is opened again (Shift, Stop, a failed run)
+local failedTo = {}     -- [lower name] = true: a mail to them failed during this visit
+local bagsGen = 0       -- bumped on every bag change at the mailbox
 local card
 local lastRun = {}      -- lines for /arl report
 local MAIL_ERRORS = {}
@@ -363,41 +384,183 @@ local function SlotInfo(bag, slot)
   return info
 end
 
--- Builds the plan from the bags: recipients in rule order, each with its stacks.
-local function BuildPlan()
-  plan = {}
+-- Who gets which part of one item's stacks. Pure: no game calls.
+--   stacks  { { bag, slot, count }, ... }
+--   needs   { { to, n }, ... } in order: each gets its n or nothing
+--   keep    how many stay here
+--   ruleTo  who the rules send the rest to, or nil (the rest stays)
+--   noSplit don't plan splits: a share that needs one isn't sent, and the stack it would come from stays whole
+-- Returns sends { { stack, to, count, mat } } (whole stacks; mat = covers a need), and splits
+-- { { stack, count, to } } to make first (to nil = the part that stays).
+local function Allocate(stacks, needs, keep, ruleTo, noSplit)
+  local free, avail = {}, 0
+  for i, s in ipairs(stacks) do
+    free[i] = { s = s, left = s.count }
+    avail = avail + s.count
+  end
+  keep = math.min(keep or 0, avail)
+  avail = avail - keep
+  local pieces, sends, splits = {}, {}, {}
+  if keep > 0 and ruleTo then
+    pieces[1] = { n = keep }
+  end
+  local rest = false -- the rules' character has a need itself: the rest covers it
+  for _, need in ipairs(needs) do
+    if need.n <= avail then
+      avail = avail - need.n
+      if ruleTo and need.to:lower() == ruleTo:lower() then
+        rest = true
+      else
+        pieces[#pieces + 1] = { n = need.n, to = need.to }
+      end
+    end
+  end
+  local function Take(f, piece)
+    f.used = true
+    if piece.to then
+      sends[#sends + 1] = { stack = f.s, to = piece.to, count = f.s.count, mat = true }
+    end
+    piece.n = piece.n - f.s.count
+  end
+  -- Stacks of just the right size first, for every piece.
+  for _, piece in ipairs(pieces) do
+    for _, f in ipairs(free) do
+      if not f.used and f.left == piece.n then
+        Take(f, piece)
+        break
+      end
+    end
+  end
+  for _, piece in ipairs(pieces) do
+    while piece.n > 0 do
+      local fits, bigger
+      for _, f in ipairs(free) do
+        if not f.used and f.left > 0 then
+          if f.left == f.s.count and f.left <= piece.n and (not fits or f.left > fits.left) then
+            fits = f
+          elseif f.left > piece.n and (not bigger or f.left < bigger.left) then
+            bigger = f
+          end
+        end
+      end
+      if fits then
+        Take(fits, piece)
+      elseif bigger then
+        if noSplit then
+          bigger.used = true
+        else
+          splits[#splits + 1] = { stack = bigger.s, count = piece.n, to = piece.to }
+          bigger.left = bigger.left - piece.n
+        end
+        piece.n = 0
+      else
+        break -- (only parts of stacks already split from are left: planned again after those splits)
+      end
+    end
+  end
+  if ruleTo then
+    for _, f in ipairs(free) do
+      if not f.used and f.left > 0 then
+        sends[#sends + 1] = { stack = f.s, to = ruleTo, count = f.left, mat = rest }
+      end
+    end
+  end
+  return sends, splits
+end
+
+-- Ready Warnings, while it's on and the setting is.
+local function Supplies()
+  local rw = ARLE.modules and ARLE.modules.ReadyWarnings
+  return Get("materials") and rw and rw._active and rw.Needs and rw or nil
+end
+
+-- Builds the plan from the bags: the materials of ready crafts first, then recipients in rule order, each with its
+-- stacks { bag, slot, itemID, count, mat, why }. plan.splits = what has to be split off before it can go.
+-- only: just the materials.
+local function BuildPlan(only, noSplit)
+  plan = { splits = {} }
   if not (C_Container and C_Container.GetContainerNumSlots) then
     return plan
   end
-  local rules = Rules()
-  if #rules == 0 then
+  local rules, rw = Rules(), Supplies()
+  local needs, keep = rw and rw:Needs() or {}, rw and rw:Keep() or {}
+  if #rules == 0 and #needs == 0 then
     return plan
   end
-  local byName = {}
+  local byItem, order = {}, {}
   for bag = 0, Items.LastBag() do -- the reagent bag too
     for slot = 1, Lib.Call(C_Container.GetContainerNumSlots, bag) or 0 do
       local info = SlotInfo(bag, slot)
       local itemID = info and Lib.Plain(info.itemID)
       if itemID and not info.isBound and not info.isLocked and not Protected(itemID) then
-        local name = Items.GetInfo(itemID)
-        for _, rule in ipairs(rules) do
-          if Matches(rule, itemID, name) then
-            if not IsMe(rule.to) then
-              local key = rule.to:lower()
-              local entry = byName[key]
-              if not entry then
-                entry = { to = rule.to, stacks = {} }
-                byName[key] = entry
-                plan[#plan + 1] = entry
-              end
-              entry.stacks[#entry.stacks + 1] = { bag = bag, slot = slot, itemID = itemID,
-                count = Lib.Plain(info.stackCount) or 1 }
-            end
-            break -- the first rule that matches decides
+        if not byItem[itemID] then
+          byItem[itemID] = {}
+          order[#order + 1] = itemID
+        end
+        table.insert(byItem[itemID], { bag = bag, slot = slot, itemID = itemID,
+          count = Lib.Plain(info.stackCount) or 1 })
+      end
+    end
+  end
+  local byName = {}
+  local function Add(to, s)
+    local key = to:lower()
+    local entry = byName[key]
+    if not entry then
+      entry = { to = to, stacks = {} }
+      byName[key] = entry
+      plan[#plan + 1] = entry
+    end
+    entry.stacks[#entry.stacks + 1] = s
+  end
+  local rest = {} -- the rules' part, after the materials
+  for _, itemID in ipairs(order) do
+    local ruleTo
+    local name = Items.GetInfo(itemID)
+    for _, rule in ipairs(rules) do
+      if Matches(rule, itemID, name) then
+        ruleTo = not IsMe(rule.to) and rule.to or nil
+        break -- the first rule that matches decides
+      end
+    end
+    local wanted, why, ruleNeeds = {}, {}, false
+    for _, need in ipairs(needs) do
+      if need.items[itemID] and not (only and failedTo[need.to:lower()]) then
+        wanted[#wanted + 1] = { to = need.to, n = need.items[itemID] }
+        why[need.to:lower()] = need.why[itemID]
+        ruleNeeds = ruleNeeds or (ruleTo and need.to:lower() == ruleTo:lower())
+      end
+    end
+    if only and not ruleNeeds then
+      ruleTo = nil
+    end
+    if #wanted > 0 or ruleTo then
+      local sends, splits = Allocate(byItem[itemID], wanted, keep[itemID], ruleTo, noSplit)
+      for _, send in ipairs(sends) do
+        local s = send.stack
+        if send.mat or not only then
+          local out = { bag = s.bag, slot = s.slot, itemID = itemID, count = send.count, mat = send.mat,
+            why = send.mat and why[send.to:lower()] or nil }
+          if send.mat then
+            Add(send.to, out)
+          else
+            rest[#rest + 1] = { to = send.to, s = out }
           end
         end
       end
+      for _, split in ipairs(splits) do
+        -- (shown in the window as part of its character's share; the run splits it off before mailing anything)
+        plan.splits[#plan.splits + 1] = { bag = split.stack.bag, slot = split.stack.slot, itemID = itemID,
+          count = split.count }
+        if split.to then
+          Add(split.to, { bag = split.stack.bag, slot = split.stack.slot, itemID = itemID, count = split.count,
+            mat = true, why = why[split.to:lower()] })
+        end
+      end
     end
+  end
+  for _, r in ipairs(rest) do
+    Add(r.to, r.s)
   end
   return plan
 end
@@ -458,15 +621,16 @@ local WINDOW_GAP = 4
 local lines = {}
 
 local function Totals(entry)
-  local totals, order = {}, {}
+  local totals, order, why = {}, {}, {}
   for _, s in ipairs(entry.stacks) do
     if not totals[s.itemID] then
       order[#order + 1] = s.itemID
       totals[s.itemID] = 0
     end
     totals[s.itemID] = totals[s.itemID] + s.count
+    why[s.itemID] = why[s.itemID] or s.why
   end
-  return order, totals
+  return order, totals, why
 end
 
 local function Line(i)
@@ -490,7 +654,7 @@ local function Line(i)
     if btn.itemID then
       GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
       GameTooltip:SetItemByID(btn.itemID)
-      GameTooltip:AddLine(btn.total .. "x to " .. btn.to, 0.4, 0.8, 1)
+      GameTooltip:AddLine(btn.total .. "x to " .. btn.to .. (btn.why and " for " .. btn.why or ""), 0.4, 0.8, 1, true)
       GameTooltip:Show()
     end
   end)
@@ -502,7 +666,7 @@ local function Line(i)
 end
 
 -- A recipient line (name, stack count) or an item line (icon, name, total).
-local function SetLine(i, kind, a, b, c)
+local function SetLine(i, kind, a, b, c, why)
   local line = Line(i)
   line:ClearAllPoints()
   line:SetPoint("TOPLEFT", 0, -(i - 1) * LINE_H)
@@ -520,9 +684,9 @@ local function SetLine(i, kind, a, b, c)
     line.icon:Show()
     line.icon:SetTexture(Items.GetIcon(a) or QUESTION_ICON)
     line.text:SetPoint("LEFT", line.icon, "RIGHT", 4, 0)
-    line.text:SetText(Items.Link(a))
+    line.text:SetText(Items.Link(a) .. (why and " |cff888888for " .. why .. "|r" or ""))
     line.count:SetText(b > 1 and ("x" .. b) or "")
-    line.itemID, line.total, line.to = a, b, c
+    line.itemID, line.total, line.to, line.why = a, b, c, why
   end
   line:Show()
 end
@@ -582,13 +746,13 @@ local function Paint()
   -- The lines: each recipient, then its items.
   local n = 0
   for _, entry in ipairs(plan) do
-    local order, totals = Totals(entry)
+    local order, totals, why = Totals(entry)
     if #order > 0 then
       n = n + 1
       SetLine(n, "to", entry.to, #entry.stacks)
       for _, id in ipairs(order) do
         n = n + 1
-        SetLine(n, "item", id, totals[id], entry.to)
+        SetLine(n, "item", id, totals[id], entry.to, why[id])
       end
     end
   end
@@ -601,7 +765,8 @@ local function Paint()
   local target = Store(F).target
   local drop = target and target ~= "" and ("Drop an item here to send it to " .. target .. ".") or nil
   if run then
-    card:SetLines("Auto Mail", string.format("Mailing... %d sent", #run.sent), nil)
+    card:SetLines("Auto Mail", run.queue and string.format("Mailing... %d sent", #run.sent)
+      or "Splitting stacks...", nil)
     card.send:SetText("Stop")
     card.send:Enable()
   elseif stacks > 0 then
@@ -743,6 +908,9 @@ function F:Stop(why)
   ClearCursor()
   local sent = run.sent
   run = nil
+  if why ~= "done" then
+    skipVisit = true -- (nothing starts by itself again before the next visit)
+  end
   Log("run ended: %s (%d mail(s))", why, #sent)
   if #sent > 0 then
     -- Per recipient: its items with totals (in the order they went), its
@@ -805,7 +973,8 @@ function F:Next()
     while #entry.stacks > 0 and #batch < MaxAttach() do
       local s = table.remove(entry.stacks, 1)
       local info = SlotInfo(s.bag, s.slot)
-      if info and Lib.Plain(info.itemID) == s.itemID and not info.isLocked and not info.isBound then
+      if info and Lib.Plain(info.itemID) == s.itemID and not info.isLocked and not info.isBound
+        and (not s.mat or Lib.Plain(info.stackCount) == s.count) then
         batch[#batch + 1] = s
       end
     end
@@ -872,22 +1041,123 @@ function F:Next()
   Paint()
 end
 
-function F:Start(via)
+-- An empty slot of a normal bag (bags for one kind of item, such as the reagent bag, are left out).
+local function FreeSlot()
+  for bag = 0, NUM_BAG_SLOTS or 4 do
+    local free, family = Lib.Call(C_Container.GetContainerNumFreeSlots, bag)
+    if (Lib.Plain(free) or 0) > 0 and (Lib.Plain(family) or 0) == 0 then
+      for slot = 1, Lib.Call(C_Container.GetContainerNumSlots, bag) or 0 do
+        if not Lib.Call(C_Container.GetContainerItemInfo, bag, slot) then
+          return bag, slot
+        end
+      end
+    end
+  end
+end
+
+-- The materials that couldn't be split off stay; the rest of the run goes on.
+function F:NoSplit(why, itemID)
+  run.noSplit, run.split = true, nil
+  Log("split failed: %s (%s)", why, Items.Name(itemID))
+  self:Print("couldn't split off " .. Items.Link(itemID) .. " (" .. why .. "): materials that need a split stay here.")
+  skipVisit = true
+  self:Prepare()
+end
+
+-- Splits off the next share, waits for it to settle, and plans again; with nothing left to split the mails go out.
+function F:Prepare()
+  if not run then
+    return
+  elseif not mailOpen then
+    self:Stop("the mailbox closed")
+    return
+  end
+  BuildPlan(run.only, run.noSplit)
+  local s = plan.splits[1]
+  if not s then
+    if PlanCounts(plan) == 0 then
+      self:Stop("done")
+      return
+    end
+    run.queue, run.i = plan, 1
+    Log("run: %d stack(s) for %d character(s)", PlanCounts(plan))
+    self:Next()
+    return
+  end
+  run.splits = run.splits + 1
+  if run.splits > MAX_SPLITS then
+    self:NoSplit("too many stacks", s.itemID)
+    return
+  end
+  local bag, slot = FreeSlot()
+  if not bag then
+    self:NoSplit("no free bag slot", s.itemID)
+    return
+  end
+  ClearCursor()
+  Lib.Call(C_Container.SplitContainerItem, s.bag, s.slot, s.count)
+  if not CursorHasItem() then
+    self:NoSplit("the game refused", s.itemID)
+    return
+  end
+  Lib.Call(C_Container.PickupContainerItem, bag, slot)
+  if CursorHasItem() then
+    ClearCursor()
+    self:NoSplit("the game refused", s.itemID)
+    return
+  end
+  Log("splitting %dx %s into bag %d slot %d", s.count, Items.Name(s.itemID), bag, slot)
+  runGen = runGen + 1
+  local gen, deadline = runGen, GetTime() + SPLIT_TIMEOUT
+  local function Look()
+    if not run or runGen ~= gen then
+      return
+    end
+    local made, from = SlotInfo(bag, slot), SlotInfo(s.bag, s.slot)
+    if made and Lib.Plain(made.itemID) == s.itemID and Lib.Plain(made.stackCount) == s.count and not made.isLocked
+      and not (from and from.isLocked) then
+      self:Prepare()
+    elseif GetTime() > deadline then
+      self:NoSplit("no answer", s.itemID)
+    else
+      self:After(SPLIT_POLL, Look)
+    end
+  end
+  self:After(SPLIT_POLL, Look)
+  Paint()
+end
+
+-- only: just the materials of ready crafts.
+function F:Start(via, only)
   if run or not mailOpen then
     return
   end
-  BuildPlan()
-  if PlanCounts(plan) == 0 then
+  BuildPlan(only)
+  if PlanCounts(plan) == 0 and #plan.splits == 0 then
     self:Debug("%s: nothing to send", via)
+    if only then
+      BuildPlan() -- (the window shows what Send would mail)
+    end
+    Paint()
+    return
+  end
+  if HasAttachments() then
+    if only then
+      self:Debug("materials wait: the Send Mail tab holds items")
+      BuildPlan()
+      Paint()
+      return
+    end
+    self:Print("the Send Mail tab already holds items: send or clear them, then press Send again.")
     Paint()
     return
   end
   runGen = runGen + 1
   lastRun = {}
   self.sentHere = nil
-  run = { queue = plan, i = 1, sent = {} }
-  Log("run started (%s): %d stack(s) for %d character(s)", via, PlanCounts(plan))
-  self:Next()
+  run = { only = only, splits = 0, sent = {} }
+  Log("run started (%s)", via)
+  self:Prepare()
 end
 
 function F:OnSendSuccess()
@@ -898,6 +1168,12 @@ function F:OnSendSuccess()
   run.pending = nil
   run.sent[#run.sent + 1] = p
   Log("sent to %s", p.to)
+  local rw = ARLE.modules and ARLE.modules.ReadyWarnings
+  if rw and rw._active and rw.NoteIncoming then
+    for _, item in ipairs(p.items) do
+      rw:NoteIncoming(p.to, item.itemID, item.count) -- (only materials are kept)
+    end
+  end
   runGen = runGen + 1
   local gen = runGen
   self:After(SEND_GAP, function()
@@ -923,6 +1199,7 @@ function F:OnSendFailed(why)
   end
   self:Print("couldn't mail " .. p.to .. ": " .. tostring(why) .. " (kept " .. table.concat(items, ", ")
     .. "; the rest for " .. p.to .. " stays too).")
+  failedTo[p.to:lower()] = true
   run.queue[run.i].stacks = {}
   run.i = run.i + 1
   runGen = runGen + 1
@@ -940,6 +1217,7 @@ end
 
 function F:OnMailShow()
   mailOpen = true
+  skipVisit, failedTo = false, {}
   self.sentHere = nil
   self:Debug("mailbox opened")
   if card then
@@ -951,6 +1229,7 @@ function F:OnMailShow()
   if Get("auto") then
     if IsShiftKeyDown() then
       self:Debug("auto: skipped (Shift held)")
+      skipVisit = true
       return
     end
     self:After(AUTO_DELAY, function()
@@ -967,10 +1246,24 @@ function F:OnMailClosed()
 end
 
 function F:OnBags()
-  if mailOpen and not run then
-    BuildPlan()
-    Paint()
+  if not mailOpen then
+    return
   end
+  bagsGen = bagsGen + 1
+  if run then
+    return
+  end
+  BuildPlan()
+  Paint()
+  if not (Get("auto") and Supplies()) or skipVisit then
+    return
+  end
+  local gen = bagsGen
+  self:After(MATS_QUIET, function()
+    if bagsGen == gen and not run and not skipVisit and not CursorHasItem() then
+      self:Start("materials", true)
+    end
+  end)
 end
 
 function F:OnUIError(_, _, message)
@@ -982,6 +1275,7 @@ end
 function F:OnEnable()
   mailOpen = _G.MailFrame and _G.MailFrame:IsShown() or false
   run, plan = nil, {}
+  skipVisit, failedTo = false, {}
   runGen = runGen + 1
   MAIL_ERRORS = {}
   for key, text in pairs(_G) do
@@ -1415,7 +1709,7 @@ end
 
 function F:GetStatus()
   local n = #(Get("rules") or {})
-  if n == 0 then
+  if n == 0 and not Supplies() then
     return "Active · no rules yet: pick a character and an item on the \"What goes where\" page"
   end
   if run then

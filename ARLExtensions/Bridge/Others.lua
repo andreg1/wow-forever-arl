@@ -4,6 +4,7 @@
 --                weights). Public API only: its license forbids copying its code.
 --   Auctionator  Auctionator.API.v1 (prices, ages, DB update callback, searches),
 --                its Full Scan button and its scan-mode setting (read only)
+--   ItemTree     recipes (ItemTree.Data:GetRecipe; all rights reserved, read at run time only)
 --   EUI          EllesmereUI's plugin surfaces (quest tracker rows, bags) and character roster
 local _, ns = ...
 local ARLE = ns.ARLE
@@ -116,6 +117,54 @@ function A.FastScan()
   local ok, v = pcall(c.Get, opts.REPLICATE_SCAN)
   if ok then
     return v == true
+  end
+end
+
+-------------------------------------------------------------------------------
+-- ItemTree
+-------------------------------------------------------------------------------
+
+local T = {}
+B.ItemTree = T
+
+-- Its data module (Get, GetRecipe, GetUses...), or nil.
+function T.Data()
+  local it = rawget(_G, "ItemTree")
+  local d = type(it) == "table" and it.Data
+  if type(d) == "table" and type(d.Get) == "function" then
+    return d
+  end
+end
+
+local requested = false
+-- Asks ItemTree to load its on-demand data addon (once).
+function T.Request()
+  if requested then
+    return
+  end
+  requested = true
+  local api = rawget(_G, "ItemTreeAPI")
+  if type(api) == "table" and type(api.RequestData) == "function" then
+    pcall(api.RequestData)
+  end
+end
+
+-- A recipe row { n, out = { item, min, max }, re = { {item, count} }, sl, r, tl, th, by, ... }; false when
+-- ItemTree's data is there and has no such craft; nil when it can't say (not installed, still loading).
+-- Item combines (src "item") and crate bundles (negative spells) are left out: they aren't crafts.
+function T.Recipe(spell)
+  local d = T.Data()
+  if not (d and type(d.GetRecipe) == "function") or type(spell) ~= "number" or spell <= 0 then
+    return nil
+  end
+  T.Request()
+  local ok, r = pcall(d.GetRecipe, d, spell)
+  if ok and type(r) == "table" and r.src ~= "item" and type(r.re) == "table" and type(r.out) == "table" then
+    return r
+  end
+  local okIndex, index = pcall(d.Get, d, "RecipeIndex")
+  if ok and okIndex and type(index) == "table" then
+    return false
   end
 end
 

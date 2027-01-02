@@ -108,6 +108,80 @@ local function HookTooltips()
 end
 
 -------------------------------------------------------------------------------
+-- For Ready Warnings (ARLE_QoL): the materials its ready crafts are missing,
+-- bought through the buy plan window. `missing` = { [itemID] = quantity }.
+-------------------------------------------------------------------------------
+
+-- What to buy here ({ itemID, ... }) and what a vendor sells.
+local function SplitMissing(missing)
+  local buy, vendor = {}, {}
+  for id in pairs(missing) do
+    local list = ns.Costs.Vendor(id) and vendor or buy
+    list[#list + 1] = id
+  end
+  return buy, vendor
+end
+
+-- "search" (prices over an hour old: BuyMaterials searches them), "buy", "buying" (the buy list isn't done),
+-- "vendor" (nothing to buy here), or nil (the auction house is closed, or its tab isn't made yet).
+function F:MaterialsState(missing)
+  if not (AuctionHouseFrame and AuctionHouseFrame:IsShown() and ns.Tab.mode) then
+    return nil
+  elseif ns.Buyer.Active() then
+    return "buying"
+  end
+  local buy = SplitMissing(missing)
+  if #buy == 0 then
+    return "vendor"
+  end
+  return #ns.Prices.Stale(buy) > 0 and "search" or "buy"
+end
+
+-- One step: an Auctionator search for the ones with old prices, else the buy plan. onBought(itemID, qty) is told
+-- of each purchase.
+function F:BuyMaterials(missing, onBought)
+  local state = self:MaterialsState(missing)
+  if not state then
+    self:Print("open the auction house first.")
+    return
+  elseif state == "buying" then
+    self:Print("the buy plan window still has things to buy: finish it or press Stop, then try again.")
+    return
+  end
+  local P = ns.Prices
+  local buy, vendor = SplitMissing(missing)
+  if state == "search" then
+    if not P.Search(P.Stale(buy)) then
+      self:Print("couldn't search for the materials yet: try again in a moment.")
+    end
+    return
+  end
+  local wants, unlisted, at = {}, {}, {}
+  for _, id in ipairs(buy) do
+    local _, _, unit = P.Cost(id, missing[id])
+    if unit then
+      wants[id] = { qty = missing[id], unit = unit, onBought = function(qty)
+        onBought(id, qty)
+      end }
+    else
+      unlisted[#unlisted + 1] = ns.U.ItemName(id)
+    end
+  end
+  for _, id in ipairs(vendor) do
+    at[#at + 1] = missing[id] .. "x " .. ns.U.ItemName(id)
+  end
+  if #at > 0 then
+    self:Print("a vendor sells " .. table.concat(at, ", ") .. ": not bought here.")
+  end
+  if #unlisted > 0 then
+    self:Print("nobody is selling " .. table.concat(unlisted, ", ") .. " right now.")
+  end
+  if next(wants) and not ns.Buyer.Load("Ready Warnings", wants) then
+    self:Print("a purchase is still being answered: try again in a moment.")
+  end
+end
+
+-------------------------------------------------------------------------------
 -- On and off
 -------------------------------------------------------------------------------
 

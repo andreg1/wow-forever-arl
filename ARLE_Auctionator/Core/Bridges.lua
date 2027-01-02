@@ -30,26 +30,8 @@ B.Whole = Whole
 local IT = {}
 B.ItemTree = IT
 
-local function TreeData()
-  local it = rawget(_G, "ItemTree")
-  local d = type(it) == "table" and it.Data
-  if type(d) == "table" and type(d.Get) == "function" then
-    return d
-  end
-end
-
-local requested = false
--- Asks ItemTree to load its on-demand data addon (once).
-local function Request()
-  if requested then
-    return
-  end
-  requested = true
-  local api = rawget(_G, "ItemTreeAPI")
-  if type(api) == "table" and type(api.RequestData) == "function" then
-    pcall(api.RequestData)
-  end
-end
+local HT = ns.ARLE.Bridge.ItemTree -- (ARL's, shared with Ready Warnings)
+local TreeData, Request = HT.Data, HT.Request
 
 function IT.Present()
   return TreeData() ~= nil
@@ -67,17 +49,8 @@ function IT.Get(name)
 end
 
 -- A recipe row { n, out = { item, min, max }, re = { {item, count} }, sl, r, tl, th, by, ... } or nil.
--- Item combines (src "item") and crate bundles (negative spells) are left out: they aren't crafts.
 function IT.Recipe(spell)
-  local d = TreeData()
-  if not (d and type(d.GetRecipe) == "function") or type(spell) ~= "number" or spell <= 0 then
-    return nil
-  end
-  Request()
-  local ok, r = pcall(d.GetRecipe, d, spell)
-  if ok and type(r) == "table" and r.src ~= "item" and type(r.re) == "table" and type(r.out) == "table" then
-    return r
-  end
+  return HT.Recipe(spell) or nil
 end
 
 -- The spells (recipes) that make an item.
